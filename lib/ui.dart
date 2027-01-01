@@ -56,6 +56,8 @@ class _PressState extends State<Press> {
   Widget build(BuildContext context) {
     final enabled = widget.onTap != null;
     Widget child = Semantics(
+      // A node of its own: never merged with the words around it.
+      container: true,
       button: true,
       enabled: enabled,
       selected: widget.selected,

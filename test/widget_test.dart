@@ -104,6 +104,23 @@ void main() {
     await close(tester, app);
   });
 
+  testWidgets('each device is its own button to a screen reader', (
+    tester,
+  ) async {
+    final handle = tester.ensureSemantics();
+    final (app, _, _) = fakeApp();
+    await show(tester, app, phone);
+    app.model.handle(found([mac]));
+    await settle(tester);
+    final node = tester.getSemantics(
+      find.bySemanticsLabel(RegExp('^Studio Mac, Mac')),
+    );
+    expect(node.rect.height, lessThan(200));
+    expect(node.label, startsWith('Studio Mac'));
+    handle.dispose();
+    await close(tester, app);
+  });
+
   testWidgets('a refused number sends nothing', (tester) async {
     final (app, engine, _) = fakeApp(desktop: true);
     await show(tester, app, window);
