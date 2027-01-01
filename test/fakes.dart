@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:nearwire/app.dart';
 import 'package:nearwire/library.dart';
 import 'package:nearwire/model.dart';
@@ -36,11 +38,16 @@ class FakeServices extends Services {
   bool get canScan => !desktop;
 
   List<String> picks = [];
+  bool pickerBroken = false;
   final List<String> alerts = [];
   List<Entry> files = [];
 
   @override
-  Future<List<String>> pickFiles() async => picks;
+  Future<List<String>> pickFiles() async {
+    if (pickerBroken) throw const FileSystemException('no picker');
+    return picks;
+  }
+
   @override
   Future<String?> pickFolder() async => null;
   @override

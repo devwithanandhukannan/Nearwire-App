@@ -173,4 +173,20 @@ void main() {
       expect(File(join(at('Documents'), 'report.pdf')).existsSync(), isTrue);
     });
   });
+
+  test('a file chooser that will not open says so', () async {
+    final (app, _, services) = fakeApp();
+    services.pickerBroken = true;
+    await app.addFiles();
+    expect(app.banner.value?.message, contains('file chooser'));
+  });
+
+  test('the Mac build may open the file chooser', () {
+    for (final name in ['DebugProfile', 'Release']) {
+      expect(
+        File('macos/Runner/$name.entitlements').readAsStringSync(),
+        contains('com.apple.security.files.user-selected.read-write'),
+      );
+    }
+  });
 }

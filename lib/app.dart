@@ -94,11 +94,31 @@ class App extends ChangeNotifier {
     model.setFolder(folder);
   }
 
-  Future<void> addFiles() async => model.addPaths(await services.pickFiles());
+  Future<void> addFiles() =>
+      _pick(() async => model.addPaths(await services.pickFiles()));
 
-  Future<void> addFolder() async {
+  Future<void> addFolder() => _pick(() async {
     final folder = await services.pickFolder();
     if (folder != null) await model.addPaths([folder]);
+  });
+
+  Future<void> chooseSaveFolder() => _pick(() async {
+    final folder = await services.pickFolder();
+    if (folder != null) await useFolder(folder);
+  });
+
+  /// A picker that will not open must say so, or the button just looks dead.
+  Future<void> _pick(Future<void> Function() pick) async {
+    try {
+      await pick();
+    } on Exception catch (e) {
+      debugPrint('picker failed: $e');
+      say(
+        services.desktop
+            ? 'Couldn’t open the file chooser. Drag files onto the window instead.'
+            : 'Couldn’t open the file chooser.',
+      );
+    }
   }
 
   /// One tap on a device: choose files if none are chosen, then send.

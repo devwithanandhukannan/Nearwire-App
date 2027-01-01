@@ -232,10 +232,7 @@ class _FolderPickerState extends State<FolderPicker> {
                   'Choose folder…',
                   tone: Tone.tonal,
                   small: true,
-                  onTap: () async {
-                    final folder = await app.services.pickFolder();
-                    if (folder != null) await app.useFolder(folder);
-                  },
+                  onTap: app.chooseSaveFolder,
                 ),
             ],
           ),

@@ -10,7 +10,7 @@ class AppDelegate: FlutterAppDelegate {
     activity = ProcessInfo.processInfo.beginActivity(
       options: .userInitiatedAllowingIdleSystemSleep,
       reason: "Ready to receive files")
-    super.applicationDidFinishLaunching(notification)
+    // No call to super: FlutterAppDelegate does not implement this one.
   }
 
   // Closing the window keeps NearWire running; the Dock icon brings it back.
