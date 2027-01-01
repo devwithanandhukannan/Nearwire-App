@@ -76,7 +76,7 @@ class AvatarGrid extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, box) {
         const gap = 9.0;
-        final cell = ((box.maxWidth - 7 * gap - 12) / 8).clamp(24.0, 52.0);
+        final cell = ((box.maxWidth - 7 * gap - 12) / 8).clamp(24.0, 76.0);
         return Center(
           child: SizedBox(
             width: cell * 8 + gap * 7 + 12,

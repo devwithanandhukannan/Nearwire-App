@@ -61,7 +61,11 @@ class _SetupPageState extends State<SetupPage> {
       0 => [
         const _Orbit(),
         gap,
-        title('Share with anyone nearby'),
+        // One line, as in the design: the type shrinks a little if it must.
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          child: title('Share with anyone nearby'),
+        ),
         gap,
         words(
           'Phones and computers, any brand. Tap a device and your files are '

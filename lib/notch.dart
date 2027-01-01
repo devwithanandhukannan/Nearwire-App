@@ -537,11 +537,12 @@ class _Full extends StatelessWidget {
               Padding(
                 padding: const EdgeInsets.only(top: 9),
                 child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Flexible(child: Text(label, style: type(14, _sub))),
                     const SizedBox(width: 12),
-                    Expanded(
+                    Flexible(
                       child: Text(
                         value,
                         textAlign: TextAlign.end,
