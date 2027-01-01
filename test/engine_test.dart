@@ -30,7 +30,10 @@ void main() {
       final work = await Directory.systemTemp.createTemp('nearwire');
       addTearDown(() => work.delete(recursive: true));
       String path(String name) => '${work.path}${Platform.pathSeparator}$name';
-      final data = List<int>.generate(9 << 20, (i) => (i * 31 + i ~/ 977) & 255);
+      final data = List<int>.generate(
+        9 << 20,
+        (i) => (i * 31 + i ~/ 977) & 255,
+      );
       await File(path('photo.bin')).writeAsBytes(data);
 
       engine.command('start', {'home': path('app'), 'name': 'app'});

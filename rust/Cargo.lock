@@ -436,7 +436,7 @@ dependencies = [
 [[package]]
 name = "nearwire-core"
 version = "0.1.0"
-source = "git+https://github.com/devwithanandhukannan/Nearwire.git?rev=325f5bd#325f5bd206af28438a80edb930dba332f5326522"
+source = "git+https://github.com/devwithanandhukannan/Nearwire.git?rev=68bf698#68bf698b64d9fe516e0ac58de7f6584c7d5f5c97"
 dependencies = [
  "blake3",
  "libc",

@@ -30,7 +30,10 @@ class EngineError implements Exception {
 }
 
 /// Runs one command. Long work reports back through [nextEvent].
-Map<String, dynamic> command(String cmd, [Map<String, dynamic> args = const {}]) {
+Map<String, dynamic> command(
+  String cmd, [
+  Map<String, dynamic> args = const {},
+]) {
   final input = jsonEncode({'cmd': cmd, ...args}).toNativeUtf8();
   try {
     final result = _take(_command(input));

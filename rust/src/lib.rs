@@ -108,7 +108,9 @@ fn lan_ip() -> Option<IpAddr> {
 }
 
 fn text<'a>(command: &'a Value, key: &str) -> Result<&'a str, String> {
-    command[key].as_str().ok_or_else(|| format!("missing {key}"))
+    command[key]
+        .as_str()
+        .ok_or_else(|| format!("missing {key}"))
 }
 
 fn files(command: &Value) -> Vec<PathBuf> {
@@ -168,12 +170,9 @@ fn run(command: &Value) -> Result<Value, String> {
             let receiver = listen(47100).or_else(|_| listen(0)).map_err(fail)?;
             let port = receiver.local_addr().port();
             let identity = engine.identity();
-            let advertisement =
-                discovery::advertise(&identity.name, identity.fingerprint(), port)
-                    .inspect_err(|e| {
-                        bridge.push(json!({"type": "problem", "message": e.to_string()}))
-                    })
-                    .ok();
+            let advertisement = discovery::advertise(&identity.name, identity.fingerprint(), port)
+                .inspect_err(|e| bridge.push(json!({"type": "problem", "message": e.to_string()})))
+                .ok();
             let ip = lan_ip().unwrap_or(IpAddr::from([127, 0, 0, 1]));
             *slot = Some((receiver, advertisement));
             Ok(json!({"address": SocketAddr::new(ip, port).to_string()}))
@@ -228,7 +227,10 @@ fn run(command: &Value) -> Result<Value, String> {
             Ok(json!({"peers": peers}))
         }
         "forget" => {
-            engine.peers().remove(text(command, "name")?).map_err(fail)?;
+            engine
+                .peers()
+                .remove(text(command, "name")?)
+                .map_err(fail)?;
             Ok(json!({}))
         }
         "pair" => {
@@ -251,8 +253,9 @@ fn run(command: &Value) -> Result<Value, String> {
                 .map_err(fail)?;
             let fingerprint = match &ticket {
                 Some(t) => t.fingerprint,
-                None => Fingerprint::from_hex(text(command, "fingerprint")?)
-                    .ok_or("unknown device")?,
+                None => {
+                    Fingerprint::from_hex(text(command, "fingerprint")?).ok_or("unknown device")?
+                }
             };
             let known: Option<SocketAddr> =
                 command["address"].as_str().and_then(|a| a.parse().ok());
@@ -267,16 +270,18 @@ fn run(command: &Value) -> Result<Value, String> {
                             ticket.addr
                         }
                         (None, Some(addr)) => addr,
-                        (None, None) => tokio::task::spawn_blocking(|| {
-                            discovery::browse(Duration::from_secs(2))
-                        })
-                        .await
-                        .map_err(|e| e.to_string())?
-                        .map_err(fail)?
-                        .into_iter()
-                        .find(|f| f.fingerprint == fingerprint)
-                        .ok_or("device not found: is it receiving, on the same network?")?
-                        .addr,
+                        (None, None) => {
+                            tokio::task::spawn_blocking(|| {
+                                discovery::browse(Duration::from_secs(2))
+                            })
+                            .await
+                            .map_err(|e| e.to_string())?
+                            .map_err(fail)?
+                            .into_iter()
+                            .find(|f| f.fingerprint == fingerprint)
+                            .ok_or("device not found: is it receiving, on the same network?")?
+                            .addr
+                        }
                     };
                     let transfer = engine
                         .send(Target { addr, fingerprint }, &paths)
@@ -299,6 +304,16 @@ fn run(command: &Value) -> Result<Value, String> {
             }
             if let Some((receiver, _)) = app.receiver.lock().expect("lock").as_ref() {
                 receiver.cancel_active();
+            }
+            Ok(json!({}))
+        }
+        "pause" | "resume" => {
+            if let Some(sending) = app.sending.lock().expect("lock").as_ref() {
+                if kind == "pause" {
+                    sending.pause();
+                } else {
+                    sending.resume();
+                }
             }
             Ok(json!({}))
         }

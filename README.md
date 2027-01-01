@@ -1,4 +1,4 @@
-# Nearwire
+# NearWire
 
 Send files between your own devices over the local network, encrypted, with no
 cloud service or account. This is the app; the protocol and engine are in
@@ -23,13 +23,20 @@ certificate.
 
 ## Use
 
-1. Open Nearwire on both devices, on the same Wi-Fi.
-2. On the sender, press **Pair** next to the other device. Confirm on both only
-   if the 6-digit codes match. This is needed once.
-3. Press **Send**, choose files, and accept on the other device.
+1. Open NearWire on both devices, on the same Wi-Fi.
+2. Choose files (or drop them on the window; on Android, **Share → NearWire**
+   from any app also works).
+3. **Tap who gets it**, then **Accept** on the other device.
 
-If the devices don't find each other, use **Pair by address** with the address
-shown on the receiver. Files arrive in `Downloads/Nearwire`.
+The first time two devices meet, both show a 6-digit number. Confirm only if
+they match. Hold (or right-click) a paired device to forget it.
+
+If the devices don't find each other, press **Use a code**: scan or paste the
+other device's code, or enter its address. Both still need to be able to reach
+each other. Received files arrive in `Downloads/Nearwire` (the app's own folder
+on iPhone).
+
+The background colour follows the time of day.
 
 ## iPhone and iPad
 
@@ -44,7 +51,7 @@ flutter run --release
 ```
 
 Finding devices automatically on iOS needs an entitlement that only paid
-developer accounts can request. Pair by address or with a ticket instead.
+developer accounts can request. Connect with **Use a code** instead.
 
 ## Build from source
 
@@ -57,6 +64,10 @@ flutter build apk      # or macos, windows, linux
 To test the app's engine against the command-line tool, set `NEARWIRE_CLI` to
 the `nearwire` binary and run `flutter test`.
 
+`swift tool/icons.swift` (on a Mac) redraws every app icon from
+`assets/icon.svg`.
+
 ## Licence
 
-[MIT](LICENSE)
+[MIT](LICENSE). The Gabarito and Figtree fonts are under the SIL Open Font
+License; see `assets/fonts`.
