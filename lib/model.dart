@@ -6,6 +6,8 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 
 import 'engine.dart' show EngineError;
+import 'meter.dart';
+import 'settings.dart' show Record;
 
 typedef Command =
     Map<String, dynamic> Function(String cmd, [Map<String, dynamic> args]);
@@ -108,7 +110,10 @@ class Transfer {
     required this.what,
     this.fingerprint,
     this.total = 0,
-  });
+    DateTime Function()? clock,
+  }) : meter = Meter(clock: clock);
+
+  final Meter meter;
 
   final bool sending;
   final String peer;
@@ -127,10 +132,23 @@ class Transfer {
       : (done / total).clamp(0, 1).toDouble();
 }
 
+/// Something worth telling the user about even if they are looking elsewhere.
+enum Alert { request, done, failed }
+
 class Model extends ChangeNotifier {
-  Model(this._command, {this.onNotice, this.onSaved});
+  Model(this._command, {this.onNotice, this.onSaved, this.clock});
 
   final Command _command;
+  final DateTime Function()? clock;
+
+  void Function(Alert kind, String title, String body)? onAlert;
+  void Function()? onHistory;
+
+  /// Newest first.
+  final List<Record> history = [];
+
+  /// Counts up whenever the files on disk may have changed.
+  int libraryVersion = 0;
 
   /// A short message for the user.
   void Function(String message)? onNotice;
@@ -145,7 +163,6 @@ class Model extends ChangeNotifier {
   bool macOS = false;
   String? saveTo;
   String? address;
-  bool receiveMode = false;
   final List<Picked> picked = [];
   final List<String> received = [];
   final List<Question> questions = [];
@@ -265,9 +282,19 @@ class Model extends ChangeNotifier {
     notifyListeners();
   }
 
-  void showReceive(bool value) {
-    receiveMode = value;
-    if (transfer?.finished ?? false) transfer = null;
+  /// Where received files go from now on.
+  void setFolder(String folder) {
+    saveTo = folder;
+    listen();
+    libraryVersion++;
+    notifyListeners();
+  }
+
+  int? get freeSpace => run('space', {'dir': saveTo})?['free'] as int?;
+
+  void clearHistory() {
+    history.clear();
+    onHistory?.call();
     notifyListeners();
   }
 
@@ -276,7 +303,6 @@ class Model extends ChangeNotifier {
       if (picked.any((p) => p.path == item.path)) continue;
       picked.add(item);
     }
-    receiveMode = false;
     if (transfer?.finished ?? false) transfer = null;
     notifyListeners();
   }
@@ -349,6 +375,7 @@ class Model extends ChangeNotifier {
       fingerprint: fingerprint,
       what: describe(pickedPaths),
       total: pickedBytes,
+      clock: clock,
     );
     if (run('send', {...target, 'files': pickedPaths}) == null) transfer = null;
     notifyListeners();
@@ -371,6 +398,7 @@ class Model extends ChangeNotifier {
     final t = transfer;
     if (t == null || !t.sending) return;
     t.paused = !t.paused;
+    if (t.paused) t.meter.pause();
     run(t.paused ? 'pause' : 'resume');
     notifyListeners();
   }
@@ -419,17 +447,26 @@ class Model extends ChangeNotifier {
           }
         }
       case 'approve':
-        questions.add(
-          Offer(
-            e['id'],
-            e['peer'],
-            [for (final f in e['files'] as List) f['path'] as String],
-            e['count'],
-            e['total'],
-          ),
+        final offer = Offer(
+          e['id'],
+          e['peer'],
+          [for (final f in e['files'] as List) f['path'] as String],
+          e['count'],
+          e['total'],
+        );
+        questions.add(offer);
+        onAlert?.call(
+          Alert.request,
+          '${displayName(offer.peer)} wants to send',
+          '${describe(offer.names, offer.count)} · ${size(offer.total)}',
         );
       case 'code':
         questions.add(Code(e['id'], e['peer'], e['code']));
+        onAlert?.call(
+          Alert.request,
+          'Pair with ${e['peer']}?',
+          'Open NearWire and compare the code.',
+        );
       case 'answered':
         questions.removeWhere((q) => q.id == e['id']);
       case 'state':
@@ -439,8 +476,10 @@ class Model extends ChangeNotifier {
         t.started = true;
         t.done = e['done'];
         t.total = e['total'];
+        t.meter.add(t.done);
       case 'saved':
         received.insert(0, e['path']);
+        libraryVersion++;
         onSaved?.call(e['path']);
       case 'paired':
         onNotice?.call('Paired with ${e['name']}');
@@ -459,22 +498,58 @@ class Model extends ChangeNotifier {
         }
       case 'sent':
         if (e['state'] == 'completed') {
-          transfer?.finished = true;
+          final t = transfer;
+          if (t != null) {
+            t.finished = true;
+            _record(t, ok: true);
+          }
           // Only what went; anything added meanwhile stays for next time.
           picked.removeWhere(_sending.contains);
         } else {
+          if (transfer != null) _record(transfer!, ok: false);
           transfer = null;
           onNotice?.call('Cancelled');
         }
       case 'failed':
         _pairingThenSend = null;
-        if (transfer?.sending ?? false) transfer = null;
+        if (transfer?.sending ?? false) {
+          _record(transfer!, ok: false);
+          transfer = null;
+        }
         onNotice?.call(_explain(e['message']));
+        onAlert?.call(Alert.failed, 'Not sent', _explain(e['message']));
       case 'problem':
         _searching = false;
         onNotice?.call(e['message']);
     }
     notifyListeners();
+  }
+
+  void _record(Transfer t, {required bool ok}) {
+    final peer = displayName(t.peer);
+    history.insert(
+      0,
+      Record(
+        sending: t.sending,
+        peer: peer,
+        what: t.what,
+        bytes: ok ? t.total : t.done,
+        when: (clock ?? DateTime.now)(),
+        ok: ok,
+        seconds: t.meter.active.inMilliseconds / 1000,
+        average: t.meter.average,
+        peak: t.meter.peak,
+      ),
+    );
+    if (history.length > 200) history.removeLast();
+    onHistory?.call();
+    if (ok) {
+      onAlert?.call(
+        Alert.done,
+        t.sending ? 'Sent to $peer' : 'Received from $peer',
+        '${t.what} · ${size(t.total)}',
+      );
+    }
   }
 
   /// Says what to do, where the engine only says what happened.
@@ -503,6 +578,7 @@ class Model extends ChangeNotifier {
       peer: offer?.peer ?? 'a paired device',
       what: offer == null ? 'Files' : describe(offer.names, offer.count),
       total: offer?.total ?? 0,
+      clock: clock,
     );
   }
 
@@ -516,9 +592,15 @@ class Model extends ChangeNotifier {
     }
     switch (state) {
       case 'completed':
-        _current().finished = true;
+        final t = _current();
+        if (!t.finished) {
+          t.finished = true;
+          _record(t, ok: true);
+        }
+        libraryVersion++;
         _accepted = null;
       case 'cancelled':
+        if (transfer != null) _record(transfer!, ok: false);
         transfer = null;
         _accepted = null;
         onNotice?.call('Cancelled');
@@ -526,6 +608,7 @@ class Model extends ChangeNotifier {
         final t = _current();
         t.started = true;
         t.paused = state == 'paused';
+        if (t.paused) t.meter.pause();
     }
   }
 }

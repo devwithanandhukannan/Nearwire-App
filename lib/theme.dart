@@ -1,91 +1,72 @@
-// The colour follows the time of day.
+// Calm surfaces, one accent, and Apple's type where the system has it.
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-
-const wire = Color(0xFF1F3BFF);
-const ink = Color(0xFF15171A);
-const morning = Color(0xFFFFD84A);
-const day = Color(0xFF9ED8FF);
-const evening = Color(0xFFFFB3C6);
-
-/// Matte black: a soft charcoal, neither pure black nor tinted.
-const night = Color(0xFF1C1C1E);
 
 class Palette {
   const Palette({
-    required this.background,
-    required this.sheet,
-    required this.circle,
-    required this.onBackground,
-    required this.line,
-    required this.soft,
-    required this.muted,
-    required this.primary,
-    required this.onPrimary,
     required this.dark,
+    required this.background,
+    required this.sidebar,
+    required this.surface,
+    required this.soft,
+    required this.line,
+    required this.text,
+    required this.muted,
+    required this.accent,
   });
 
-  final Color background, sheet, circle, onBackground, line;
-
-  /// Quiet fill for secondary buttons and tiles.
-  final Color soft;
-  final Color muted, primary, onPrimary;
   final bool dark;
+  final Color background, sidebar, surface, soft, line, text, muted, accent;
 
-  Color get onSheet => onBackground;
-
-  static Palette _light(Color background, Color soft) => Palette(
-    background: background,
-    sheet: Colors.white,
-    circle: Colors.white,
-    onBackground: ink,
-    line: ink,
-    soft: soft,
-    muted: const Color(0xFF5C6066),
-    primary: ink,
-    onPrimary: Colors.white,
+  static const light = Palette(
     dark: false,
+    background: Color(0xFFF5F5F7),
+    sidebar: Color(0xFFEDEDF0),
+    surface: Color(0xFFFFFFFF),
+    soft: Color(0xFFEFEFF2),
+    line: Color(0x14000000),
+    text: Color(0xFF1D1D1F),
+    muted: Color(0xFF6E6E73),
+    accent: Color(0xFF0A6CFF),
   );
 
-  static const _night = Palette(
-    background: night,
-    sheet: Color(0xFF29292C),
-    circle: Color(0xFF29292C),
-    onBackground: Color(0xFFF2F2F4),
-    line: Color(0xFF8E8E93),
-    soft: Color(0xFF38383B),
-    muted: Color(0xFFAEAEB2),
-    primary: evening,
-    onPrimary: night,
+  /// Matte black: soft charcoal, neither pure black nor tinted.
+  static const night = Palette(
     dark: true,
+    background: Color(0xFF1C1C1E),
+    sidebar: Color(0xFF171719),
+    surface: Color(0xFF272729),
+    soft: Color(0xFF343437),
+    line: Color(0x1AFFFFFF),
+    text: Color(0xFFF5F5F7),
+    muted: Color(0xFF9F9FA6),
+    accent: Color(0xFF3D8BFF),
   );
 
-  static Palette at(int hour) => switch (hour) {
-    >= 5 && < 11 => _light(morning, const Color(0xFFF1F2EE)),
-    >= 11 && < 17 => _light(day, const Color(0xFFEEF3F6)),
-    >= 17 && < 20 => _light(evening, const Color(0xFFF6EFF1)),
-    _ => _night,
-  };
+  static Palette of(BuildContext context) =>
+      Theme.of(context).brightness == Brightness.dark ? night : light;
 }
 
-/// Gabarito for headlines and buttons, Figtree for everything you read.
-TextStyle display(double size, Color color, [int weight = 800]) =>
-    _style('Gabarito', size, color, weight, 1.1);
+const good = Color(0xFF30B66A);
+const bad = Color(0xFFE5484D);
 
-TextStyle body(double size, Color color, [int weight = 500]) =>
-    _style('Figtree', size, color, weight, 1.35);
+/// San Francisco is the system font on Apple devices. Apple does not allow it
+/// to be shipped elsewhere, so other systems get Inter, its closest relative.
+String? get fontFamily => switch (defaultTargetPlatform) {
+  TargetPlatform.iOS || TargetPlatform.macOS => null,
+  _ => 'Inter',
+};
 
-TextStyle _style(
-  String family,
-  double size,
-  Color color,
-  int weight,
-  double height,
-) => TextStyle(
-  fontFamily: family,
+TextStyle type(double size, Color color, [int weight = 400]) => TextStyle(
+  fontFamily: fontFamily,
   fontSize: size,
   color: color,
-  height: height,
+  height: size >= 24 ? 1.15 : 1.35,
+  letterSpacing: size >= 24 ? -0.6 : (size >= 17 ? -0.25 : 0),
   fontWeight: FontWeight.values[(weight ~/ 100) - 1],
-  fontVariations: [FontVariation('wght', weight.toDouble())],
+  fontVariations: fontFamily == null
+      ? null
+      : [FontVariation('wght', weight.toDouble())],
+  fontFeatures: const [FontFeature.tabularFigures()],
 );

@@ -111,15 +111,15 @@ class _ScannerState extends State<Scanner> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    backgroundColor: ink,
+    backgroundColor: Colors.black,
     appBar: AppBar(
-      backgroundColor: ink,
+      backgroundColor: Colors.black,
       foregroundColor: Colors.white,
-      title: Text('Scan their code', style: display(20, Colors.white)),
+      title: Text('Scan their code', style: type(18, Colors.white, 600)),
     ),
     body: Center(
       child: _camera == null
-          ? Text(_error ?? 'Starting camera…', style: body(16, Colors.white))
+          ? Text(_error ?? 'Starting camera…', style: type(16, Colors.white))
           : ClipRRect(
               borderRadius: BorderRadius.circular(32),
               child: CameraPreview(_camera!),

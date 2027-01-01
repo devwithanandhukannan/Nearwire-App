@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Only places received files are saved to. The app's private files, which
+     include its identity key, are not listed. -->
+<paths>
+    <external-path name="downloads" path="Download/" />
+    <external-path name="documents" path="Documents/" />
+    <external-files-path name="app" path="Received/" />
+</paths>

@@ -42,6 +42,8 @@ dependencies:
   camera: ^0.12.2
   zxing2: ^0.2.4
   desktop_drop: ^0.8.0
+  flutter_local_notifications: ^20.0.0
+  flutter_animate: ^4.5.2
 
 dev_dependencies:
   flutter_test:
@@ -58,12 +60,9 @@ flutter:
   uses-material-design: true
   # Bundled, so nothing is fetched from a font server. SIL Open Font License.
   fonts:
-    - family: Gabarito
+    # Used where the system is not Apple's. SIL Open Font License.
+    - family: Inter
       fonts:
-        - asset: assets/fonts/Gabarito.ttf
-    - family: Figtree
-      fonts:
-        - asset: assets/fonts/Figtree.ttf
+        - asset: assets/fonts/Inter.ttf
   licenses:
-    - assets/fonts/OFL-Gabarito.txt
-    - assets/fonts/OFL-Figtree.txt
+    - assets/fonts/OFL-Inter.txt

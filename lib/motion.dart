@@ -160,9 +160,8 @@ class Notice {
 
 /// A banner that drops from the top, and leaves by itself or with a flick.
 class Toast extends StatefulWidget {
-  const Toast(this.notice, {super.key, required this.dark});
+  const Toast(this.notice, {super.key});
   final ValueListenable<Notice?> notice;
-  final bool dark;
 
   @override
   State<Toast> createState() => _ToastState();
@@ -215,7 +214,8 @@ class _ToastState extends State<Toast> with SingleTickerProviderStateMixin {
   @override
   Widget build(BuildContext context) {
     final (icon, colour) = _mark;
-    final text = widget.dark ? Colors.white : ink;
+    final p = Palette.of(context);
+    final text = p.text;
     return Positioned(
       top: MediaQuery.paddingOf(context).top + 10,
       left: 16,
@@ -260,9 +260,7 @@ class _ToastState extends State<Toast> with SingleTickerProviderStateMixin {
                     filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
                     child: Container(
                       constraints: const BoxConstraints(maxWidth: 420),
-                      color:
-                          (widget.dark ? const Color(0xFF38383B) : Colors.white)
-                              .withValues(alpha: 0.86),
+                      color: p.surface.withValues(alpha: 0.88),
                       padding: const EdgeInsets.fromLTRB(10, 10, 20, 10),
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
@@ -278,7 +276,7 @@ class _ToastState extends State<Toast> with SingleTickerProviderStateMixin {
                               _message,
                               maxLines: 3,
                               overflow: TextOverflow.ellipsis,
-                              style: body(14, text, 600),
+                              style: type(14, text, 600),
                             ),
                           ),
                         ],

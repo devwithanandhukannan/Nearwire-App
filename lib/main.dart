@@ -6,55 +6,40 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'app.dart';
 import 'engine.dart' as engine;
 import 'model.dart';
 import 'motion.dart';
-import 'profile.dart';
-import 'screen.dart';
+import 'pages/setup_page.dart';
+import 'pages/shell.dart';
+import 'settings.dart';
+import 'system.dart';
 import 'theme.dart';
 
-void main() => runApp(const NearwireApp());
-
-const _android = MethodChannel('nearwire/device');
-
-/// Set with --dart-define=NW_HOUR=21 to preview another time of day.
-const _fixedHour = int.fromEnvironment('NW_HOUR', defaultValue: -1);
-
-Palette _now() => Palette.at(_fixedHour < 0 ? DateTime.now().hour : _fixedHour);
-
-Future<Directory> _saveFolder() async {
-  if (Platform.isAndroid) {
-    // The public Downloads folder, so other apps can open what arrives.
-    final public = Directory('/storage/emulated/0/Download/Nearwire');
-    try {
-      await public.create(recursive: true);
-      final probe = File('${public.path}/.probe');
-      await probe.writeAsString('');
-      await probe.delete();
-      return public;
-    } on FileSystemException {
-      return (await getExternalStorageDirectory())!;
-    }
-  }
-  if (Platform.isIOS) return getApplicationDocumentsDirectory();
-  final downloads = await getDownloadsDirectory();
-  return Directory('${downloads!.path}${Platform.pathSeparator}Nearwire');
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  final home = (await getApplicationSupportDirectory()).path;
+  final system = System();
+  await system.start();
+  runApp(NearwireApp(App(Model(engine.command), system, Store(home)), home));
 }
 
 class NearwireApp extends StatefulWidget {
-  const NearwireApp({super.key});
+  const NearwireApp(this.app, this.home, {super.key});
+  final App app;
+  final String home;
 
   @override
   State<NearwireApp> createState() => _NearwireAppState();
 }
 
 class _NearwireAppState extends State<NearwireApp> {
-  final _banner = ValueNotifier<Notice?>(null);
-  late final Model _model = Model(engine.command, onNotice: _notice);
   late final AppLifecycleListener _lifecycle;
   final List<Timer> _timers = [];
-  Palette _palette = _now();
-  String _home = '';
+  bool _busy = false;
+
+  App get app => widget.app;
+  Model get model => app.model;
 
   @override
   void initState() {
@@ -72,96 +57,124 @@ class _NearwireAppState extends State<NearwireApp> {
     super.dispose();
   }
 
-  void _notice(String message) => _banner.value = Notice(message);
-
   /// Files chosen with "Share > NearWire" in another Android app.
   Future<void> _takeShared() async {
     if (!Platform.isAndroid) return;
-    final paths = await _android.invokeListMethod<String>('shared');
-    if (paths != null && paths.isNotEmpty) await _model.addPaths(paths);
+    final paths = await device.invokeListMethod<String>('shared');
+    if (paths != null && paths.isNotEmpty) await model.addPaths(paths);
+  }
+
+  void _alert(Alert kind, String title, String body) {
+    final away =
+        WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed;
+    // A request needs an answer, so it always buzzes.
+    if (kind == Alert.request && app.settings.vibrate) app.services.vibrate();
+    if (away && app.settings.notify) {
+      app.services.alert(title, body, vibrate: app.settings.vibrate);
+    } else if (kind == Alert.done) {
+      app.say(title);
+    }
+  }
+
+  void _watchBusy() {
+    if (model.busy != _busy) {
+      _busy = model.busy;
+      app.services.setBusy(_busy);
+    }
   }
 
   Future<void> _start() async {
     try {
       var name = Platform.localHostname.replaceAll('.local', '');
       if (Platform.isAndroid) {
-        name = await _android.invokeMethod<String>('start') ?? name;
+        name = await device.invokeMethod<String>('start') ?? name;
       }
-      final home = await getApplicationSupportDirectory();
-      final save = (await _saveFolder()).path;
+      final saved = app.settings.folder;
+      final folder = saved ?? await app.services.defaultSaveFolder();
+      model.onAlert = _alert;
+      model.addListener(_watchBusy);
+      model.macOS = Platform.isMacOS;
       if (Platform.isAndroid) {
-        _model.onSaved = (path) =>
-            _android.invokeMethod<void>('scan', '$save/$path');
+        model.onSaved = (path) =>
+            device.invokeMethod<void>('scan', '${model.saveTo}/$path');
       }
-      _home = home.path;
-      final profile = Profile.load(_home);
-      _model.macOS = Platform.isMacOS;
-      _model.start(_home, profile.name ?? name, save, profile.avatar);
+      model.start(
+        widget.home,
+        app.settings.name ?? name,
+        folder,
+        app.settings.avatar,
+      );
       _timers.addAll([
         Timer.periodic(const Duration(milliseconds: 100), (_) {
           for (var e = engine.nextEvent(); e != null; e = engine.nextEvent()) {
-            _model.handle(e);
+            model.handle(e);
           }
         }),
         Timer.periodic(const Duration(seconds: 5), (_) {
-          if (!_model.busy) _model.search();
-        }),
-        Timer.periodic(const Duration(minutes: 1), (_) {
-          final next = _now();
-          if (next.background != _palette.background) {
-            setState(() => _palette = next);
-          }
+          if (!model.busy) model.search();
         }),
       ]);
+      if (app.settings.setupDone) {
+        await app.services.setBackground(app.settings.background);
+      }
       await _takeShared();
     } catch (e) {
-      _notice('Could not start: $e');
+      app.say('Could not start: $e');
     }
   }
 
+  ThemeData _theme(Palette p) => ThemeData(
+    fontFamily: fontFamily,
+    brightness: p.dark ? Brightness.dark : Brightness.light,
+    scaffoldBackgroundColor: p.background,
+    colorScheme: ColorScheme.fromSeed(
+      seedColor: p.accent,
+      brightness: p.dark ? Brightness.dark : Brightness.light,
+    ).copyWith(primary: p.accent, surface: p.surface),
+    splashFactory: NoSplash.splashFactory,
+  );
+
   @override
-  Widget build(BuildContext context) => MaterialApp(
-    title: 'NearWire',
-    debugShowCheckedModeBanner: false,
-    scrollBehavior: const MaterialScrollBehavior().copyWith(
-      physics: const BouncingScrollPhysics(),
-    ),
-    theme: ThemeData(
-      fontFamily: 'Figtree',
-      colorScheme: ColorScheme.fromSeed(
-        seedColor: wire,
-        brightness: _palette.dark ? Brightness.dark : Brightness.light,
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: app,
+    builder: (context, _) => MaterialApp(
+      title: 'NearWire',
+      debugShowCheckedModeBanner: false,
+      scrollBehavior: const MaterialScrollBehavior().copyWith(
+        physics: const BouncingScrollPhysics(),
       ),
-    ),
-    home: AnnotatedRegion<SystemUiOverlayStyle>(
-      value:
-          (_palette.dark
-                  ? SystemUiOverlayStyle.light
-                  : SystemUiOverlayStyle.dark)
-              .copyWith(
-                statusBarColor: Colors.transparent,
-                systemNavigationBarColor: _palette.sheet,
-              ),
-      child: Scaffold(
-        body: Stack(
-          children: [
-            Positioned.fill(
-              child: DropTarget(
-                onDragDone: (drop) =>
-                    _model.addPaths([for (final f in drop.files) f.path]),
-                child: ListenableBuilder(
-                  listenable: _model,
-                  builder: (context, _) => Screen(
-                    _model,
-                    _palette,
-                    onProfile: (name, avatar) =>
-                        Profile(name, avatar).save(_home),
+      theme: _theme(Palette.light),
+      darkTheme: _theme(Palette.night),
+      themeMode: switch (app.settings.appearance) {
+        Appearance.system => ThemeMode.system,
+        Appearance.light => ThemeMode.light,
+        Appearance.dark => ThemeMode.dark,
+      },
+      builder: (context, child) {
+        final p = Palette.of(context);
+        return AnnotatedRegion<SystemUiOverlayStyle>(
+          value:
+              (p.dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark)
+                  .copyWith(
+                    statusBarColor: Colors.transparent,
+                    systemNavigationBarColor: p.surface,
                   ),
-                ),
-              ),
+          child: Stack(children: [child!, Toast(app.banner)]),
+        );
+      },
+      home: Scaffold(
+        body: DropTarget(
+          onDragDone: (drop) =>
+              model.addPaths([for (final f in drop.files) f.path]),
+          child: ListenableBuilder(
+            listenable: Listenable.merge([app, model]),
+            builder: (context, _) => Swap(
+              fill: true,
+              child: app.settings.setupDone
+                  ? Shell(app, key: const ValueKey('shell'))
+                  : SetupPage(app, key: const ValueKey('setup')),
             ),
-            Toast(_banner, dark: _palette.dark),
-          ],
+          ),
         ),
       ),
     ),

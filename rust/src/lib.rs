@@ -205,6 +205,11 @@ fn run(command: &Value) -> Result<Value, String> {
             *app.engine.lock().expect("lock") = renamed;
             Ok(json!({"name": name}))
         }
+        "space" => {
+            let dir = Path::new(text(command, "dir")?);
+            let free = nearwire_core::fsutil::free_space(dir).map_err(|e| e.to_string())?;
+            Ok(json!({"free": free}))
+        }
         "stop" => {
             *app.receiver.lock().expect("lock") = None;
             Ok(json!({}))
