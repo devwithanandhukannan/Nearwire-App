@@ -1,0 +1,351 @@
+//! The app's view of the Nearwire engine: commands go in as JSON, and results
+//! and questions come out as JSON events that the app polls.
+
+use std::collections::{HashMap, VecDeque};
+use std::ffi::{CStr, CString, c_char};
+use std::net::{IpAddr, SocketAddr, UdpSocket};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
+
+use nearwire_core::send::Controller;
+use nearwire_core::{
+    Config, Engine, Event, Fingerprint, Receiver, Request, State, Target, Ticket, Ui, discovery,
+};
+use serde_json::{Value, json};
+
+const ANSWER_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+
+/// Events waiting for the app, and questions waiting for an answer.
+#[derive(Default)]
+struct Bridge {
+    events: Mutex<VecDeque<Value>>,
+    questions: Mutex<HashMap<u64, mpsc::Sender<bool>>>,
+    next: AtomicU64,
+}
+
+impl Bridge {
+    fn push(&self, event: Value) {
+        self.events.lock().expect("lock").push_back(event);
+    }
+
+    /// Blocks until the user answers. No answer means no.
+    fn ask(&self, mut question: Value) -> bool {
+        let id = self.next.fetch_add(1, Ordering::Relaxed);
+        let (answer, wait) = mpsc::channel();
+        self.questions.lock().expect("lock").insert(id, answer);
+        question["id"] = json!(id);
+        self.push(question);
+        let yes = wait.recv_timeout(ANSWER_TIMEOUT).unwrap_or(false);
+        self.questions.lock().expect("lock").remove(&id);
+        self.push(json!({"type": "answered", "id": id}));
+        yes
+    }
+}
+
+impl Ui for Bridge {
+    fn approve(&self, request: &Request<'_>) -> bool {
+        let files: Vec<_> = request
+            .files
+            .iter()
+            .take(20)
+            .map(|f| json!({"path": f.path, "size": f.size}))
+            .collect();
+        self.ask(json!({
+            "type": "approve",
+            "peer": request.peer,
+            "files": files,
+            "count": request.files.len(),
+            "total": request.total,
+        }))
+    }
+
+    fn confirm_code(&self, peer: &str, code: u32) -> bool {
+        self.ask(json!({"type": "code", "peer": peer, "code": format!("{code:06}")}))
+    }
+
+    fn event(&self, event: Event) {
+        self.push(match event {
+            Event::State { state, .. } => json!({"type": "state", "state": name_of(state)}),
+            Event::Progress { done, total, .. } => {
+                json!({"type": "progress", "done": done, "total": total})
+            }
+            Event::FileSaved { path, .. } => json!({"type": "saved", "path": path}),
+            Event::Paired { name } => json!({"type": "paired", "name": name}),
+            Event::Problem { message } => json!({"type": "problem", "message": message}),
+            Event::Connections { .. } => return,
+        });
+    }
+}
+
+fn name_of(state: State) -> &'static str {
+    match state {
+        State::Ready => "ready",
+        State::Sending => "sending",
+        State::Paused => "paused",
+        State::Completed => "completed",
+        State::Cancelled => "cancelled",
+    }
+}
+
+struct App {
+    runtime: tokio::runtime::Runtime,
+    bridge: Arc<Bridge>,
+    engine: Engine,
+    receiver: Mutex<Option<(Receiver, Option<discovery::Advertisement>)>>,
+    sending: Arc<Mutex<Option<Controller>>>,
+}
+
+static APP: OnceLock<App> = OnceLock::new();
+
+/// The address this machine uses on the LAN. No packet is sent.
+fn lan_ip() -> Option<IpAddr> {
+    let socket = UdpSocket::bind("0.0.0.0:0").ok()?;
+    socket.connect("192.0.2.1:9").ok()?;
+    Some(socket.local_addr().ok()?.ip())
+}
+
+fn text<'a>(command: &'a Value, key: &str) -> Result<&'a str, String> {
+    command[key].as_str().ok_or_else(|| format!("missing {key}"))
+}
+
+fn files(command: &Value) -> Vec<PathBuf> {
+    command["files"]
+        .as_array()
+        .map(|list| {
+            list.iter()
+                .filter_map(|v| v.as_str())
+                .map(PathBuf::from)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn start(command: &Value) -> Result<Value, String> {
+    if APP.get().is_none() {
+        let bridge = Arc::new(Bridge::default());
+        let engine = Engine::new(
+            Path::new(text(command, "home")?),
+            text(command, "name")?,
+            bridge.clone(),
+            Config::default(),
+        )
+        .map_err(|e| e.to_string())?;
+        let runtime = tokio::runtime::Runtime::new().map_err(|e| e.to_string())?;
+        let _ = APP.set(App {
+            runtime,
+            bridge,
+            engine,
+            receiver: Mutex::new(None),
+            sending: Arc::default(),
+        });
+    }
+    let app = APP.get().ok_or("not started")?;
+    Ok(json!({"name": app.engine.identity().name}))
+}
+
+fn run(command: &Value) -> Result<Value, String> {
+    let kind = text(command, "cmd")?;
+    if kind == "start" {
+        return start(command);
+    }
+    let app = APP.get().ok_or("not started")?;
+    let engine = app.engine.clone();
+    let bridge = app.bridge.clone();
+    let fail = |e: nearwire_core::Error| e.to_string();
+    match kind {
+        "receive" => {
+            let mut slot = app.receiver.lock().expect("lock");
+            *slot = None;
+            let dir = PathBuf::from(text(command, "dir")?);
+            // Fall back to any free port if the usual one is taken.
+            let listen = |port| {
+                app.runtime
+                    .block_on(engine.receive(SocketAddr::from(([0, 0, 0, 0], port)), &dir))
+            };
+            let receiver = listen(47100).or_else(|_| listen(0)).map_err(fail)?;
+            let port = receiver.local_addr().port();
+            let identity = engine.identity();
+            let advertisement =
+                discovery::advertise(&identity.name, identity.fingerprint(), port)
+                    .inspect_err(|e| {
+                        bridge.push(json!({"type": "problem", "message": e.to_string()}))
+                    })
+                    .ok();
+            let ip = lan_ip().unwrap_or(IpAddr::from([127, 0, 0, 1]));
+            *slot = Some((receiver, advertisement));
+            Ok(json!({"address": SocketAddr::new(ip, port).to_string()}))
+        }
+        "stop" => {
+            *app.receiver.lock().expect("lock") = None;
+            Ok(json!({}))
+        }
+        "ticket" => {
+            let slot = app.receiver.lock().expect("lock");
+            let (receiver, _) = slot.as_ref().ok_or("turn on receiving first")?;
+            let ip = lan_ip().ok_or("not connected to a network")?;
+            Ok(json!({"ticket": receiver.ticket(ip).encode()}))
+        }
+        "discover" => {
+            let own = engine.identity().fingerprint();
+            std::thread::spawn(move || {
+                let paired: Vec<Fingerprint> = engine
+                    .peers()
+                    .all()
+                    .map(|p| p.into_values().collect())
+                    .unwrap_or_default();
+                match discovery::browse(Duration::from_secs(2)) {
+                    Ok(found) => {
+                        let list: Vec<_> = found
+                            .iter()
+                            .filter(|f| f.fingerprint != own)
+                            .map(|f| {
+                                json!({
+                                    "name": f.name,
+                                    "address": f.addr.to_string(),
+                                    "fingerprint": f.fingerprint.to_hex(),
+                                    "paired": paired.contains(&f.fingerprint),
+                                })
+                            })
+                            .collect();
+                        bridge.push(json!({"type": "found", "devices": list}));
+                    }
+                    Err(e) => bridge.push(json!({"type": "problem", "message": e.to_string()})),
+                }
+            });
+            Ok(json!({}))
+        }
+        "peers" => {
+            let peers: Vec<_> = engine
+                .peers()
+                .all()
+                .map_err(fail)?
+                .into_iter()
+                .map(|(name, fp)| json!({"name": name, "fingerprint": fp.to_hex()}))
+                .collect();
+            Ok(json!({"peers": peers}))
+        }
+        "forget" => {
+            engine.peers().remove(text(command, "name")?).map_err(fail)?;
+            Ok(json!({}))
+        }
+        "pair" => {
+            let addr: SocketAddr = text(command, "address")?
+                .parse()
+                .map_err(|_| "enter the address as IP:port")?;
+            app.runtime.spawn(async move {
+                if let Err(e) = engine.pair(addr).await {
+                    bridge.push(json!({"type": "failed", "message": e.to_string()}));
+                }
+            });
+            Ok(json!({}))
+        }
+        "send" => {
+            let paths = files(command);
+            let ticket = command["ticket"]
+                .as_str()
+                .map(|t| Ticket::parse(t.trim()))
+                .transpose()
+                .map_err(fail)?;
+            let fingerprint = match &ticket {
+                Some(t) => t.fingerprint,
+                None => Fingerprint::from_hex(text(command, "fingerprint")?)
+                    .ok_or("unknown device")?,
+            };
+            let known: Option<SocketAddr> =
+                command["address"].as_str().and_then(|a| a.parse().ok());
+            let sending = app.sending.clone();
+            app.runtime.spawn(async move {
+                let result: Result<State, String> = async {
+                    let addr = match (&ticket, known) {
+                        (Some(ticket), _) => {
+                            if !engine.peers().contains(fingerprint).map_err(fail)? {
+                                engine.pair_with_ticket(ticket).await.map_err(fail)?;
+                            }
+                            ticket.addr
+                        }
+                        (None, Some(addr)) => addr,
+                        (None, None) => tokio::task::spawn_blocking(|| {
+                            discovery::browse(Duration::from_secs(2))
+                        })
+                        .await
+                        .map_err(|e| e.to_string())?
+                        .map_err(fail)?
+                        .into_iter()
+                        .find(|f| f.fingerprint == fingerprint)
+                        .ok_or("device not found: is it receiving, on the same network?")?
+                        .addr,
+                    };
+                    let transfer = engine
+                        .send(Target { addr, fingerprint }, &paths)
+                        .map_err(fail)?;
+                    *sending.lock().expect("lock") = Some(transfer.controller());
+                    transfer.wait().await.map_err(fail)
+                }
+                .await;
+                *sending.lock().expect("lock") = None;
+                bridge.push(match result {
+                    Ok(state) => json!({"type": "sent", "state": name_of(state)}),
+                    Err(message) => json!({"type": "failed", "message": message}),
+                });
+            });
+            Ok(json!({}))
+        }
+        "cancel" => {
+            if let Some(sending) = app.sending.lock().expect("lock").as_ref() {
+                sending.cancel();
+            }
+            if let Some((receiver, _)) = app.receiver.lock().expect("lock").as_ref() {
+                receiver.cancel_active();
+            }
+            Ok(json!({}))
+        }
+        "answer" => {
+            let id = command["id"].as_u64().ok_or("missing id")?;
+            if let Some(waiting) = bridge.questions.lock().expect("lock").remove(&id) {
+                let _ = waiting.send(command["yes"].as_bool().unwrap_or(false));
+            }
+            Ok(json!({}))
+        }
+        _ => Err(format!("unknown command {kind}")),
+    }
+}
+
+fn give(value: Value) -> *mut c_char {
+    CString::new(value.to_string())
+        .unwrap_or_default()
+        .into_raw()
+}
+
+/// Runs one command and returns its result, or `{"error": …}`.
+///
+/// # Safety
+/// `command` must be a NUL-terminated string. Free the result with
+/// [`nw_free`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_command(command: *const c_char) -> *mut c_char {
+    // SAFETY: guaranteed by the caller.
+    let command = unsafe { CStr::from_ptr(command) }.to_string_lossy();
+    let result = serde_json::from_str(&command)
+        .map_err(|e| e.to_string())
+        .and_then(|c| run(&c));
+    give(result.unwrap_or_else(|e| json!({"error": e})))
+}
+
+/// The oldest unread event, or null. Never blocks.
+#[unsafe(no_mangle)]
+pub extern "C" fn nw_event() -> *mut c_char {
+    APP.get()
+        .and_then(|app| app.bridge.events.lock().expect("lock").pop_front())
+        .map_or(std::ptr::null_mut(), give)
+}
+
+/// # Safety
+/// `text` must come from [`nw_command`] or [`nw_event`] and be freed once.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_free(text: *mut c_char) {
+    // SAFETY: guaranteed by the caller.
+    drop(unsafe { CString::from_raw(text) });
+}

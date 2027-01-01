@@ -1,0 +1,18 @@
+[package]
+name = "nearwire-app"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[lib]
+crate-type = ["staticlib", "cdylib"]
+
+[dependencies]
+nearwire-core = { git = "https://github.com/devwithanandhukannan/Nearwire.git", rev = "a1156b6" }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "time", "sync", "macros"] }
+
+[profile.release]
+strip = true
+lto = "thin"
