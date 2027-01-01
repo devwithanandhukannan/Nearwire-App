@@ -18,7 +18,10 @@ final _phone = Platform.isAndroid || Platform.isIOS;
 
 /// The one screen. What it shows follows what the model is doing.
 class Screen extends StatefulWidget {
-  const Screen(this.model, this.palette, {super.key});
+  const Screen(this.model, this.palette, {super.key, this.onProfile});
+
+  /// Called after the name or picture changed, to remember them.
+  final void Function(String name, int? avatar)? onProfile;
   final Model model;
   final Palette palette;
 
@@ -96,6 +99,21 @@ class _ScreenState extends State<Screen> {
     if (forget ?? false) model.forget(device);
   }
 
+  Future<void> _editProfile() async {
+    final result = await showModalBottomSheet<(String, int?)>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: palette.sheet,
+      builder: (_) =>
+          ProfileSheet(palette, name: model.name, avatar: model.avatar),
+    );
+    if (result == null) return;
+    final (name, avatar) = result;
+    if (model.setProfile(name, avatar)) {
+      widget.onProfile?.call(model.name!, avatar);
+    }
+  }
+
   Future<void> _useTheirCode(String? ticket) async {
     if (ticket == null || ticket.trim().isEmpty) return;
     if (!ticket.trim().startsWith('nearwire://')) {
@@ -148,7 +166,9 @@ class _ScreenState extends State<Screen> {
 
   String get _headline {
     final q = model.question;
-    if (q is Offer) return '${q.peer} has something for you';
+    if (q is Offer) {
+      return '${model.displayName(q.peer)} has something for you';
+    }
     if (q is Code) return 'Do both codes match?';
     final t = model.transfer;
     if (t != null) {
@@ -156,12 +176,13 @@ class _ScreenState extends State<Screen> {
       final unnamed = t.sending && t.fingerprint == null;
       if (t.finished) {
         if (unnamed) return 'They have it';
-        return t.sending ? '${t.peer} has it' : 'It’s here';
+        return t.sending ? '${model.displayName(t.peer)} has it' : 'It’s here';
       }
       if (t.paused) return 'Paused';
-      if (!t.sending) return 'Coming from ${t.peer}';
+      if (!t.sending) return 'Coming from ${model.displayName(t.peer)}';
       if (unnamed) return t.started ? 'On its way' : 'Connecting';
-      return t.started ? 'On its way to ${t.peer}' : 'Reaching ${t.peer}';
+      final peer = model.displayName(t.peer);
+      return t.started ? 'On its way to $peer' : 'Reaching $peer';
     }
     final reaching = model.reachingDevice;
     if (reaching != null) return 'Reaching ${reaching.name}';
@@ -190,7 +211,7 @@ class _ScreenState extends State<Screen> {
     }
     bool isPeer(Device d) => t?.fingerprint != null
         ? d.fingerprint == t!.fingerprint
-        : d.name == peer;
+        : d.isCalled(peer);
     final look = (t?.finished ?? false) ? Look.done : Look.active;
     final match = devices.where(isPeer).firstOrNull;
     return [
@@ -351,7 +372,7 @@ class _ScreenState extends State<Screen> {
       ),
       const SizedBox(height: 8),
       Text(
-        'Check that ${q.peer} shows the same number. '
+        'Check that ${model.displayName(q.peer)} shows the same number. '
         'You only do this once.',
         textAlign: TextAlign.center,
         style: body(14, palette.muted),
@@ -502,11 +523,15 @@ class _ScreenState extends State<Screen> {
   Widget _received() => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      _title(
-        'You show up as ${model.name ?? '…'}',
-        model.address == null
-            ? 'Not visible. Check the network, then tap Receive again.'
-            : 'Nothing is saved until you accept.',
+      Press(
+        onTap: model.name == null ? null : _editProfile,
+        scale: 0.98,
+        child: _title(
+          'You show up as ${model.name ?? '…'}',
+          model.address == null
+              ? 'Not visible. Check the network, then tap Receive again.'
+              : 'Nothing is saved until you accept. Tap to change your name.',
+        ),
       ),
       if (model.received.isNotEmpty) ...[
         const SizedBox(height: 14),
@@ -712,6 +737,12 @@ class _ScreenState extends State<Screen> {
           style: display(20, palette.onBackground),
         ),
       ),
+      Me(
+        model.avatar,
+        palette,
+        onTap: model.name == null || model.busy ? null : _editProfile,
+      ),
+      const SizedBox(width: 8),
       Pill(
         'Use a code',
         palette,

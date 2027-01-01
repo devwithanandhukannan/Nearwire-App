@@ -36,6 +36,8 @@ other device's code, or enter its address. Both still need to be able to reach
 each other. Received files arrive in `Downloads/Nearwire` (the app's own folder
 on iPhone).
 
+Tap the picture in the top corner to change your name and avatar.
+
 The background colour follows the time of day.
 
 ## iPhone and iPad

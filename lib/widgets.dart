@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import 'model.dart';
 import 'motion.dart';
+import 'profile.dart';
 import 'theme.dart';
 
 /// One wire, drawn as an N, joining two devices.
@@ -294,6 +295,7 @@ class _Circle extends StatelessWidget {
                 alpha: node.look == Look.faded ? 0.45 : 1,
               ),
       ),
+      alignment: Alignment.center,
       // The tick springs in when the files have arrived.
       child: AnimatedSwitcher(
         duration: slow,
@@ -301,18 +303,26 @@ class _Circle extends StatelessWidget {
           scale: animation.drive(CurveTween(curve: spring)),
           child: child,
         ),
-        child: Icon(
-          node.look == Look.done
-              ? Icons.check_rounded
-              : _iconFor(kindOf(node.device.name)),
-          key: ValueKey(node.look == Look.done),
-          size: size * 0.38,
-          color: lit
-              ? Colors.white
-              : palette.onBackground.withValues(
-                  alpha: node.look == Look.faded ? 0.45 : 1,
+        child: node.look != Look.done && avatarFor(node.device.avatar) != null
+            ? Opacity(
+                opacity: node.look == Look.faded ? 0.45 : 1,
+                child: Text(
+                  avatarFor(node.device.avatar)!,
+                  style: TextStyle(fontSize: size * 0.46),
                 ),
-        ),
+              )
+            : Icon(
+                node.look == Look.done
+                    ? Icons.check_rounded
+                    : _iconFor(kindOf(node.device.name)),
+                key: ValueKey(node.look == Look.done),
+                size: size * 0.38,
+                color: lit
+                    ? Colors.white
+                    : palette.onBackground.withValues(
+                        alpha: node.look == Look.faded ? 0.45 : 1,
+                      ),
+              ),
       ),
     );
   }
@@ -599,4 +609,142 @@ class Branches extends StatelessWidget {
       );
     },
   );
+}
+
+/// This device's own picture, in the header. Tap to change it or the name.
+class Me extends StatelessWidget {
+  const Me(this.avatar, this.palette, {super.key, required this.onTap});
+  final int? avatar;
+  final Palette palette;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) => Tooltip(
+    message: 'Your name and picture',
+    child: Press(
+      onTap: onTap,
+      scale: 0.9,
+      child: AnimatedContainer(
+        duration: slow,
+        width: 42,
+        height: 42,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: palette.circle,
+          shape: BoxShape.circle,
+        ),
+        child: avatarFor(avatar) == null
+            ? Icon(
+                Icons.person_outline_rounded,
+                size: 22,
+                color: palette.onBackground,
+              )
+            : Text(avatarFor(avatar)!, style: const TextStyle(fontSize: 22)),
+      ),
+    ),
+  );
+}
+
+/// The sheet where the name and picture are chosen. Pops with both.
+class ProfileSheet extends StatefulWidget {
+  const ProfileSheet(this.palette, {super.key, this.name, this.avatar});
+  final Palette palette;
+  final String? name;
+  final int? avatar;
+
+  @override
+  State<ProfileSheet> createState() => _ProfileSheetState();
+}
+
+class _ProfileSheetState extends State<ProfileSheet> {
+  late final _name = TextEditingController(text: widget.name);
+  late int? _avatar = widget.avatar;
+
+  @override
+  void dispose() {
+    _name.dispose();
+    super.dispose();
+  }
+
+  void _save() {
+    final name = _name.text.trim();
+    if (name.isNotEmpty) Navigator.pop(context, (name, _avatar));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = widget.palette;
+    return SingleChildScrollView(
+      padding: EdgeInsets.fromLTRB(
+        22,
+        24,
+        22,
+        20 +
+            MediaQuery.viewInsetsOf(context).bottom +
+            MediaQuery.paddingOf(context).bottom,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text('This is you', style: display(24, palette.onSheet)),
+          const SizedBox(height: 4),
+          Text('What others nearby see.', style: body(14, palette.muted)),
+          const SizedBox(height: 16),
+          TextField(
+            controller: _name,
+            maxLength: 32,
+            textInputAction: TextInputAction.done,
+            textCapitalization: TextCapitalization.words,
+            style: display(18, palette.onSheet, 700),
+            onSubmitted: (_) => _save(),
+            decoration: InputDecoration(
+              hintText: 'Your name',
+              counterText: '',
+              filled: true,
+              fillColor: palette.soft,
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(18),
+                borderSide: BorderSide.none,
+              ),
+            ),
+          ),
+          const SizedBox(height: 18),
+          Wrap(
+            alignment: WrapAlignment.center,
+            spacing: 10,
+            runSpacing: 10,
+            children: [
+              for (var i = 0; i < avatars.length; i++)
+                Press(
+                  // Tapping the chosen one again removes it.
+                  onTap: () =>
+                      setState(() => _avatar = _avatar == i ? null : i),
+                  scale: 0.85,
+                  child: AnimatedContainer(
+                    duration: quick,
+                    width: 54,
+                    height: 54,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: palette.soft,
+                      border: Border.all(
+                        width: 3,
+                        color: _avatar == i ? wire : Colors.transparent,
+                      ),
+                    ),
+                    child: Text(
+                      avatars[i],
+                      style: const TextStyle(fontSize: 26),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 22),
+          BigButton('Save', palette, onTap: _save),
+        ],
+      ),
+    );
+  }
 }

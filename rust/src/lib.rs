@@ -93,7 +93,10 @@ fn name_of(state: State) -> &'static str {
 struct App {
     runtime: tokio::runtime::Runtime,
     bridge: Arc<Bridge>,
-    engine: Engine,
+    /// Replaced when the user changes their name; the identity stays.
+    engine: Mutex<Engine>,
+    home: PathBuf,
+    avatar: Mutex<Option<u8>>,
     receiver: Mutex<Option<(Receiver, Option<discovery::Advertisement>)>>,
     sending: Arc<Mutex<Option<Controller>>>,
 }
@@ -125,27 +128,35 @@ fn files(command: &Value) -> Vec<PathBuf> {
         .unwrap_or_default()
 }
 
+fn avatar_of(command: &Value) -> Option<u8> {
+    command["avatar"]
+        .as_u64()
+        .and_then(|a| u8::try_from(a).ok())
+}
+
+fn new_engine(home: &Path, name: &str, bridge: Arc<Bridge>) -> Result<Engine, String> {
+    Engine::new(home, name, bridge, Config::default()).map_err(|e| e.to_string())
+}
+
 fn start(command: &Value) -> Result<Value, String> {
     if APP.get().is_none() {
         let bridge = Arc::new(Bridge::default());
-        let engine = Engine::new(
-            Path::new(text(command, "home")?),
-            text(command, "name")?,
-            bridge.clone(),
-            Config::default(),
-        )
-        .map_err(|e| e.to_string())?;
+        let home = PathBuf::from(text(command, "home")?);
+        let engine = new_engine(&home, text(command, "name")?, bridge.clone())?;
         let runtime = tokio::runtime::Runtime::new().map_err(|e| e.to_string())?;
         let _ = APP.set(App {
             runtime,
             bridge,
-            engine,
+            engine: Mutex::new(engine),
+            home,
+            avatar: Mutex::new(avatar_of(command)),
             receiver: Mutex::new(None),
             sending: Arc::default(),
         });
     }
     let app = APP.get().ok_or("not started")?;
-    Ok(json!({"name": app.engine.identity().name}))
+    let name = app.engine.lock().expect("lock").identity().name.clone();
+    Ok(json!({"name": name}))
 }
 
 fn run(command: &Value) -> Result<Value, String> {
@@ -154,7 +165,7 @@ fn run(command: &Value) -> Result<Value, String> {
         return start(command);
     }
     let app = APP.get().ok_or("not started")?;
-    let engine = app.engine.clone();
+    let engine = app.engine.lock().expect("lock").clone();
     let bridge = app.bridge.clone();
     let fail = |e: nearwire_core::Error| e.to_string();
     match kind {
@@ -170,12 +181,29 @@ fn run(command: &Value) -> Result<Value, String> {
             let receiver = listen(47100).or_else(|_| listen(0)).map_err(fail)?;
             let port = receiver.local_addr().port();
             let identity = engine.identity();
-            let advertisement = discovery::advertise(&identity.name, identity.fingerprint(), port)
-                .inspect_err(|e| bridge.push(json!({"type": "problem", "message": e.to_string()})))
-                .ok();
+            let advertisement = discovery::advertise_with_avatar(
+                &identity.name,
+                identity.fingerprint(),
+                port,
+                *app.avatar.lock().expect("lock"),
+            )
+            .inspect_err(|e| bridge.push(json!({"type": "problem", "message": e.to_string()})))
+            .ok();
             let ip = lan_ip().unwrap_or(IpAddr::from([127, 0, 0, 1]));
             *slot = Some((receiver, advertisement));
             Ok(json!({"address": SocketAddr::new(ip, port).to_string()}))
+        }
+        // The caller starts receiving again to announce the new name.
+        "profile" => {
+            if app.sending.lock().expect("lock").is_some() {
+                return Err("wait for the transfer to finish".into());
+            }
+            let renamed = new_engine(&app.home, text(command, "name")?, bridge)?;
+            let name = renamed.identity().name.clone();
+            *app.receiver.lock().expect("lock") = None;
+            *app.avatar.lock().expect("lock") = avatar_of(command);
+            *app.engine.lock().expect("lock") = renamed;
+            Ok(json!({"name": name}))
         }
         "stop" => {
             *app.receiver.lock().expect("lock") = None;
@@ -205,6 +233,7 @@ fn run(command: &Value) -> Result<Value, String> {
                                     "name": f.name,
                                     "address": f.addr.to_string(),
                                     "fingerprint": f.fingerprint.to_hex(),
+                                    "avatar": f.avatar,
                                     "paired": paired.contains(&f.fingerprint),
                                 })
                             })

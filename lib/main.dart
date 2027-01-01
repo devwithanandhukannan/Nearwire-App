@@ -9,6 +9,7 @@ import 'package:path_provider/path_provider.dart';
 import 'engine.dart' as engine;
 import 'model.dart';
 import 'motion.dart';
+import 'profile.dart';
 import 'screen.dart';
 import 'theme.dart';
 
@@ -53,6 +54,7 @@ class _NearwireAppState extends State<NearwireApp> {
   late final AppLifecycleListener _lifecycle;
   final List<Timer> _timers = [];
   Palette _palette = _now();
+  String _home = '';
 
   @override
   void initState() {
@@ -91,7 +93,10 @@ class _NearwireAppState extends State<NearwireApp> {
         _model.onSaved = (path) =>
             _android.invokeMethod<void>('scan', '$save/$path');
       }
-      _model.start(home.path, name, save);
+      _home = home.path;
+      final profile = Profile.load(_home);
+      _model.macOS = Platform.isMacOS;
+      _model.start(_home, profile.name ?? name, save, profile.avatar);
       _timers.addAll([
         Timer.periodic(const Duration(milliseconds: 100), (_) {
           for (var e = engine.nextEvent(); e != null; e = engine.nextEvent()) {
@@ -146,7 +151,12 @@ class _NearwireAppState extends State<NearwireApp> {
                     _model.addPaths([for (final f in drop.files) f.path]),
                 child: ListenableBuilder(
                   listenable: _model,
-                  builder: (context, _) => Screen(_model, _palette),
+                  builder: (context, _) => Screen(
+                    _model,
+                    _palette,
+                    onProfile: (name, avatar) =>
+                        Profile(name, avatar).save(_home),
+                  ),
                 ),
               ),
             ),

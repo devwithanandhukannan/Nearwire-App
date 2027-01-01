@@ -56,6 +56,8 @@ class Device {
     this.fingerprint, {
     this.address,
     this.paired = false,
+    this.avatar,
+    this.pinnedName,
   });
 
   final String name;
@@ -64,6 +66,13 @@ class Device {
   /// Null when the device is paired but not seen on this network now.
   final String? address;
   final bool paired;
+  final int? avatar;
+
+  /// The name saved when pairing, if the device has since been renamed.
+  final String? pinnedName;
+
+  /// Whether the engine could mean this device by [peer].
+  bool isCalled(String peer) => name == peer || pinnedName == peer;
 }
 
 class Picked {
@@ -130,6 +139,10 @@ class Model extends ChangeNotifier {
   void Function(String path)? onSaved;
 
   String? name;
+  int? avatar;
+
+  /// Set on macOS, where a blocked network has its own fix.
+  bool macOS = false;
   String? saveTo;
   String? address;
   bool receiveMode = false;
@@ -161,6 +174,8 @@ class Model extends ChangeNotifier {
           d.fingerprint,
           address: d.address,
           paired: _isPaired(d.fingerprint),
+          avatar: d.avatar,
+          pinnedName: _pinned(d.fingerprint),
         ),
     ]..sort((a, b) => a.name.compareTo(b.name));
     return [
@@ -172,6 +187,15 @@ class Model extends ChangeNotifier {
 
   bool _isPaired(String fingerprint) =>
       _paired.any((p) => p.fingerprint == fingerprint);
+
+  String? _pinned(String fingerprint) => _paired
+      .where((p) => p.fingerprint == fingerprint)
+      .map((p) => p.name)
+      .firstOrNull;
+
+  /// What a device calls itself now, given the name the engine knows it by.
+  String displayName(String peer) =>
+      devices.where((d) => d.isCalled(peer)).firstOrNull?.name ?? peer;
 
   Map<String, dynamic>? run(
     String cmd, [
@@ -185,8 +209,18 @@ class Model extends ChangeNotifier {
     }
   }
 
-  void start(String home, String deviceName, String saveFolder) {
-    final info = run('start', {'home': home, 'name': deviceName});
+  void start(
+    String home,
+    String deviceName,
+    String saveFolder, [
+    int? picture,
+  ]) {
+    avatar = picture;
+    final info = run('start', {
+      'home': home,
+      'name': deviceName,
+      'avatar': ?picture,
+    });
     if (info == null) return;
     name = info['name'] as String;
     saveTo = saveFolder;
@@ -194,6 +228,20 @@ class Model extends ChangeNotifier {
     refreshPeers();
     search();
     notifyListeners();
+  }
+
+  /// Changes what others see. Returns false if it cannot be done right now.
+  bool setProfile(String newName, int? picture) {
+    if (busy) {
+      onNotice?.call('Wait for the transfer to finish');
+      return false;
+    }
+    final info = run('profile', {'name': newName, 'avatar': ?picture});
+    if (info == null) return false;
+    name = info['name'] as String;
+    avatar = picture;
+    listen();
+    return true;
   }
 
   /// Makes this device visible. Nothing is saved without an Accept.
@@ -315,7 +363,7 @@ class Model extends ChangeNotifier {
   }
 
   void forget(Device device) {
-    run('forget', {'name': device.name});
+    run('forget', {'name': device.pinnedName ?? device.name});
     refreshPeers();
   }
 
@@ -351,7 +399,12 @@ class Model extends ChangeNotifier {
         for (final d in e['devices'] as List) {
           seen.add(d['fingerprint']);
           _found[d['fingerprint']] = (
-            Device(d['name'], d['fingerprint'], address: d['address']),
+            Device(
+              d['name'],
+              d['fingerprint'],
+              address: d['address'],
+              avatar: d['avatar'],
+            ),
             0,
           );
         }
@@ -416,12 +469,28 @@ class Model extends ChangeNotifier {
       case 'failed':
         _pairingThenSend = null;
         if (transfer?.sending ?? false) transfer = null;
-        onNotice?.call(e['message']);
+        onNotice?.call(_explain(e['message']));
       case 'problem':
         _searching = false;
         onNotice?.call(e['message']);
     }
     notifyListeners();
+  }
+
+  /// Says what to do, where the engine only says what happened.
+  String _explain(String error) {
+    final lower = error.toLowerCase();
+    if (macOS && lower.contains('no route to host')) {
+      return 'macOS is blocking this. Allow NearWire in System Settings → '
+          'Privacy & Security → Local Network.';
+    }
+    if (lower.contains('timed out') ||
+        lower.contains('no route to host') ||
+        lower.contains('refused')) {
+      return 'Couldn’t reach them. Keep NearWire open on both, '
+          'on the same Wi-Fi.';
+    }
+    return error;
   }
 
   /// The transfer an engine event belongs to, creating the incoming one.

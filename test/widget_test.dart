@@ -3,8 +3,10 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nearwire/model.dart';
 import 'package:nearwire/motion.dart';
+import 'package:nearwire/profile.dart';
 import 'package:nearwire/screen.dart';
 import 'package:nearwire/theme.dart';
+import 'package:nearwire/widgets.dart';
 
 /// Records what the app asks of the engine.
 class FakeEngine {
@@ -18,6 +20,7 @@ class FakeEngine {
     calls.add((cmd, args));
     return switch (cmd) {
       'start' => {'name': 'Test phone'},
+      'profile' => {'name': args['name']},
       'receive' => {'address': '10.0.0.2:47100'},
       'ticket' => {'ticket': 'nearwire://pair?test'},
       'peers' => {'peers': peers},
@@ -196,6 +199,38 @@ void main() {
     model.showReceive(true);
     await settle(tester);
     expect(find.text('Ready to receive'), findsOneWidget);
+  });
+
+  testWidgets('name and picture can be changed', (tester) async {
+    await show(tester, const Size(390, 780));
+    await tester.tap(find.byType(Me));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    await tester.enterText(find.byType(TextField), 'Asha');
+    await tester.tap(find.text(avatars[1]));
+    await tester.tap(find.text('Save'));
+    await settle(tester);
+    final sent = fake.calls.lastWhere((c) => c.$1 == 'profile').$2;
+    expect(sent, {'name': 'Asha', 'avatar': 1});
+    // Receiving restarts, so the new name is announced.
+    expect(fake.names.last, 'receive');
+    expect(model.name, 'Asha');
+  });
+
+  test('a renamed device is forgotten by the name it was paired under', () {
+    fake.peers.add({'name': 'Old name', 'fingerprint': 'aa'});
+    model.refreshPeers();
+    model.handle({
+      'type': 'found',
+      'devices': [
+        {'name': 'New name', 'fingerprint': 'aa', 'address': 'x', 'avatar': 3},
+      ],
+    });
+    expect(model.displayName('Old name'), 'New name');
+    model.forget(model.devices.single);
+    expect(fake.calls.lastWhere((c) => c.$1 == 'forget').$2, {
+      'name': 'Old name',
+    });
   });
 
   testWidgets('the banner appears and leaves by itself', (tester) async {

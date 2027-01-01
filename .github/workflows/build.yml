@@ -7,7 +7,7 @@ on:
 
 env:
   FLUTTER_VERSION: 3.44.6
-  ENGINE_REV: 68bf698
+  ENGINE_REV: b90d420
 
 jobs:
   desktop:
