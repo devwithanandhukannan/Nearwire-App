@@ -1,17 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The mark from assets/icon.svg, inside the adaptive icon's safe area. -->
+<!-- The N from assets/icon.svg, inside the adaptive icon's safe area. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <group android:scaleX="0.76" android:scaleY="0.76" android:translateX="16" android:translateY="16">
-        <path
-            android:pathData="M28,74 V42 C28,18 50,24 50,50 C50,76 72,82 72,58 V26"
-            android:strokeColor="#F5F5F7"
-            android:strokeWidth="11"
-            android:strokeLineCap="round" />
-        <path android:fillColor="#3D8BFF" android:pathData="M28,74 m-10.5,0 a10.5,10.5 0 1,0 21,0 a10.5,10.5 0 1,0 -21,0" />
-        <path android:fillColor="#3D8BFF" android:pathData="M72,26 m-10.5,0 a10.5,10.5 0 1,0 21,0 a10.5,10.5 0 1,0 -21,0" />
+    <group android:scaleX="0.393" android:scaleY="0.393" android:translateX="34.35" android:translateY="34.35">
+        <path android:fillColor="#FFFFFF" android:pathData="M8 90V38A28 28 0 0 1 36 10L64 44V10H92V62A28 28 0 0 1 64 90L36 56V90Z" />
     </group>
 </vector>

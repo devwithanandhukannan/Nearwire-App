@@ -6,7 +6,7 @@ let svg = try String(contentsOfFile: "assets/icon.svg", encoding: .utf8)
 
 /// `inset` is the transparent border, as a part of the width.
 func png(_ pixels: Int, rounded: Bool = true, inset: Double = 0, opaque: Bool = false) -> Data {
-    let source = rounded ? svg : svg.replacingOccurrences(of: "rx=\"24\"", with: "rx=\"0\"")
+    let source = rounded ? svg : svg.replacingOccurrences(of: "rx=\"232\"", with: "rx=\"0\"")
     let image = NSImage(data: Data(source.utf8))!
     let info = opaque ? CGImageAlphaInfo.noneSkipLast : .premultipliedLast
     let context = CGContext(
