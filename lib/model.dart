@@ -225,6 +225,15 @@ class Model extends ChangeNotifier {
   final Map<String, (Device, int)> _found = {};
   List<Device> _paired = [];
 
+  /// Devices connected to by typing their address, by fingerprint. Kept while
+  /// the app runs: the search may not see them, or may see an address that
+  /// cannot be reached.
+  final Map<String, String> _direct = {};
+  String? _dialled;
+
+  /// Set when connecting by address worked, for the app to take up.
+  String? reached;
+
   /// The device being paired with, if any.
   Device? connecting;
 
@@ -254,9 +263,26 @@ class Model extends ChangeNotifier {
   );
 
   /// Devices seen on this network now.
-  List<Device> get nearby =>
-      [for (final (d, _) in _found.values) _withPin(d)]
-        ..sort((a, b) => a.name.compareTo(b.name));
+  List<Device> get nearby => [
+    for (final (d, _) in _found.values) _withPin(_atDialled(d)),
+    for (final p in _paired)
+      if (!_found.containsKey(p.fingerprint) &&
+          _direct.containsKey(p.fingerprint))
+        _atDialled(p),
+  ]..sort((a, b) => a.name.compareTo(b.name));
+
+  Device _atDialled(Device d) {
+    final address = _direct[d.fingerprint];
+    if (address == null) return d;
+    return Device(
+      d.name,
+      d.fingerprint,
+      address: address,
+      paired: d.paired,
+      picture: d.picture,
+      pinnedName: d.pinnedName,
+    );
+  }
 
   /// Paired devices, seen or not.
   List<Device> get paired => _paired;
@@ -464,7 +490,8 @@ class Model extends ChangeNotifier {
   }
 
   void pairByAddress(String text) {
-    run('pair', {'address': text.trim()});
+    final address = text.trim();
+    _dialled = run('pair', {'address': address}) == null ? null : address;
   }
 
   void forget(Device device) {
@@ -573,6 +600,13 @@ class Model extends ChangeNotifier {
       case 'paired':
         _tell('Paired', 'With ${e['name']}.', false);
         refreshPeers();
+        final dialled = _dialled;
+        final peer = _paired.where((p) => p.name == e['name']).lastOrNull;
+        if (dialled != null && connecting == null && peer != null) {
+          _direct[peer.fingerprint] = dialled;
+          reached = peer.fingerprint;
+          _dialled = null;
+        }
         final next = connecting;
         if (next != null && isPaired(next.fingerprint)) {
           connecting = null;
@@ -584,7 +618,7 @@ class Model extends ChangeNotifier {
         if (e['state'] != 'completed') _tell('Cancelled', '', false);
       case 'failed':
         final job = jobs.where((j) => j.number == e['job']).firstOrNull;
-        if (e['job'] == null) connecting = null;
+        if (e['job'] == null) connecting = _dialled = null;
         if (job != null) _end(job, ok: false);
         final (title, text) = _explain(e['message']);
         _tell(title, text);

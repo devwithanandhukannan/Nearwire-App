@@ -121,6 +121,22 @@ void main() {
       ]);
     });
 
+    test('a device reached by address can be sent to', () {
+      final (app, engine, _) = fakeApp();
+      final model = app.model;
+      model.pairByAddress(' 10.0.0.9:47100 ');
+      engine.peers.add({'name': 'iPhone', 'fingerprint': 'cc'});
+      model.handle({'type': 'paired', 'name': 'iPhone'});
+      expect(model.nearby.single.address, '10.0.0.9:47100');
+      expect(app.link, 'cc');
+      // The search may report an address that does not work.
+      model.handle(found([('iPhone', 'cc', null)]));
+      model.add([const Picked('/tmp/x.pdf', 1000)]);
+      app.send();
+      expect(engine.last('send')['address'], '10.0.0.9:47100');
+      app.dispose();
+    });
+
     test('an accepted offer becomes an incoming transfer', () {
       final (app, _, _) = fakeApp();
       final model = app.model;

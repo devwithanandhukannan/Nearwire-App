@@ -206,6 +206,10 @@ class App extends ChangeNotifier {
       }
     }
     // Pairing that finished makes the device the chosen one.
+    if (model.reached != null) {
+      link = model.reached;
+      model.reached = null;
+    }
     final connecting = model.connecting;
     if (connecting != null) {
       _pairing = connecting.fingerprint;
