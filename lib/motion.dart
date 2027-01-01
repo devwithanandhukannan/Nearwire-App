@@ -261,7 +261,7 @@ class _ToastState extends State<Toast> with SingleTickerProviderStateMixin {
                     child: Container(
                       constraints: const BoxConstraints(maxWidth: 420),
                       color:
-                          (widget.dark ? const Color(0xFF523D6E) : Colors.white)
+                          (widget.dark ? const Color(0xFF38383B) : Colors.white)
                               .withValues(alpha: 0.86),
                       padding: const EdgeInsets.fromLTRB(10, 10, 20, 10),
                       child: Row(

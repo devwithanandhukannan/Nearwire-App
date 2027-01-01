@@ -7,7 +7,9 @@ const ink = Color(0xFF15171A);
 const morning = Color(0xFFFFD84A);
 const day = Color(0xFF9ED8FF);
 const evening = Color(0xFFFFB3C6);
-const night = Color(0xFF2A1A3E);
+
+/// Matte black: a soft charcoal, neither pure black nor tinted.
+const night = Color(0xFF1C1C1E);
 
 class Palette {
   const Palette({
@@ -47,12 +49,12 @@ class Palette {
 
   static const _night = Palette(
     background: night,
-    sheet: Color(0xFF3D2A56),
-    circle: Color(0xFF3D2A56),
-    onBackground: Colors.white,
-    line: Color(0xFFBBA8D4),
-    soft: Color(0xFF523D6E),
-    muted: Color(0xFFCDBFE0),
+    sheet: Color(0xFF29292C),
+    circle: Color(0xFF29292C),
+    onBackground: Color(0xFFF2F2F4),
+    line: Color(0xFF8E8E93),
+    soft: Color(0xFF38383B),
+    muted: Color(0xFFAEAEB2),
     primary: evening,
     onPrimary: night,
     dark: true,
