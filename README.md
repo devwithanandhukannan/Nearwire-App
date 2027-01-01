@@ -23,29 +23,36 @@ certificate.
 
 ## Use
 
-The first time, NearWire asks for your name, a picture, where to save files and
-whether to notify you.
+The first time, NearWire asks for your name, an icon and device type, where to
+save files, and which alerts you want.
 
 1. Open NearWire on both devices, on the same Wi-Fi.
-2. **Send:** choose files (or drop them on the window; on Android, **Share →
-   NearWire** also works) and tap a device.
-3. Accept on the other device. The first time two devices meet, both show a
-   6-digit number: confirm only if they match.
+2. **Pick files** with the red **+**, or drop them on the window. On Android,
+   **Share → NearWire** also works. On computers, press and hold **+** (or
+   right-click it) to pick a folder.
+3. **Tap a device**, then **Send**. The first time two devices meet, both show
+   a 6-digit number: choose **Same number** only if they match.
+4. **Accept** on the other device. It slides down from the top of the screen.
 
-While a transfer runs you see its speed, best speed and time left.
+The bar at the bottom always shows the next step. While a transfer runs you see
+its speed, best speed and time left, you can pause (on the sending side) or
+cancel, and you can send to another device at the same time.
 
 - **Files:** search and filter what you received by type and date, make folders,
-  move, rename, delete, or sort everything into folders by type.
-- **Activity:** history with speeds, and how much space each kind of file takes.
-- **Settings:** name, picture, save folder, light or matte black, notifications,
-  vibration, background running, paired devices.
+  move, rename, delete with Undo, send again. A red dot marks what you have not
+  opened.
+- **Activity:** what you sent and received, by day, with size, time and speed.
+- **Settings:** name, icon, device type, save folder, sort by type, alerts,
+  vibration, sound, Mbps or MB/s, paired devices.
+
+Light and dark follow your system.
 
 On Android, NearWire can stay reachable while you use other apps; it shows a
 small notification while it does. On a Mac, closing the window keeps it running;
 quit it with ⌘Q. On Windows and Linux, minimise it to keep it running.
 
-If the devices don't find each other, press **Use a code**: scan or paste the
-other device's code, or type its address.
+If the devices don't find each other, press the code button at the top right:
+scan or paste the other device's code, or type its address.
 
 ## iPhone and iPad
 
@@ -60,7 +67,7 @@ flutter run --release
 ```
 
 Finding devices automatically on iOS needs an entitlement that only paid
-developer accounts can request. Connect with **Use a code** instead.
+developer accounts can request. Connect with the code button instead.
 
 ## Build from source
 
