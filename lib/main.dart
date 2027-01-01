@@ -122,17 +122,6 @@ class _NearwireAppState extends State<NearwireApp> {
     ),
     theme: themeFor(Palette.light),
     darkTheme: themeFor(Palette.night),
-    builder: (context, child) {
-      final p = Palette.of(context);
-      return AnnotatedRegion<SystemUiOverlayStyle>(
-        value: (p.dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark)
-            .copyWith(
-              statusBarColor: Colors.transparent,
-              systemNavigationBarColor: p.background,
-            ),
-        child: child!,
-      );
-    },
     home: Root(app),
   );
 }
