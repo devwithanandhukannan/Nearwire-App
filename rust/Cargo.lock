@@ -436,7 +436,7 @@ dependencies = [
 [[package]]
 name = "nearwire-core"
 version = "0.1.0"
-source = "git+https://github.com/devwithanandhukannan/Nearwire.git?rev=a1156b6#a1156b6dc4c49c44c5ca5f1e872c9270e872184d"
+source = "git+https://github.com/devwithanandhukannan/Nearwire.git?rev=325f5bd#325f5bd206af28438a80edb930dba332f5326522"
 dependencies = [
  "blake3",
  "libc",
@@ -447,6 +447,7 @@ dependencies = [
  "rustls",
  "same-file",
  "serde",
+ "socket2",
  "thiserror",
  "tokio",
  "tokio-rustls",
