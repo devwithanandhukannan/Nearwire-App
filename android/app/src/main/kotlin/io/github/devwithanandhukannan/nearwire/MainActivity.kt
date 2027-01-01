@@ -1,6 +1,7 @@
 package io.github.devwithanandhukannan.nearwire
 
 import android.content.Context
+import android.media.MediaScannerConnection
 import android.net.wifi.WifiManager
 import android.os.Build
 import io.flutter.embedding.android.FlutterActivity
@@ -14,6 +15,12 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "nearwire/device")
             .setMethodCallHandler { call, result ->
+                if (call.method == "scan") {
+                    // Without this, other apps do not list a newly saved file.
+                    val path = call.arguments as String
+                    MediaScannerConnection.scanFile(applicationContext, arrayOf(path), null, null)
+                    return@setMethodCallHandler result.success(null)
+                }
                 if (call.method != "start") return@setMethodCallHandler result.notImplemented()
                 // Android drops the packets used to find devices without this.
                 if (multicast == null) {

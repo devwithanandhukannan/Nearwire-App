@@ -214,6 +214,9 @@ class _HomeState extends State<Home> {
           _status = '${size(done)} of ${size(total)}';
         });
       case 'saved':
+        if (Platform.isAndroid) {
+          _android.invokeMethod<void>('scan', '$_saveTo/${e['path']}');
+        }
         setState(() => _saved.insert(0, e['path']));
       case 'paired':
         _toast('Paired with ${e['name']}');
