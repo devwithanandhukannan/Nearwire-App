@@ -67,11 +67,17 @@ void main() {
           .transform(utf8.decoder)
           .transform(const LineSplitter())
           .first;
-      engine.command('send', {
+      final job = engine.command('send', {
         'ticket': theirs,
         'files': [path('photo.bin')],
-      });
-      expect((await waitFor('sent', seen))['state'], 'completed');
+      })['job'];
+      expect(
+        engine.command('space', {'dir': work.path})['total'],
+        greaterThan(0),
+      );
+      final sent = await waitFor('sent', seen);
+      expect(sent['state'], 'completed');
+      expect(sent['job'], job);
       expect(await receiver.exitCode, 0);
       expect(await File(path('cli-in/photo.bin')).readAsBytes(), data);
       engine.command('stop');

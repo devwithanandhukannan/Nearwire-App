@@ -1,6 +1,10 @@
 // The real device behind [Services].
 
 import 'dart:io';
+import 'dart:math';
+import 'dart:typed_data';
+
+import 'dart:ui' show PlatformDispatcher;
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/services.dart';
@@ -8,6 +12,7 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'app.dart';
+import 'settings.dart' show DeviceKind;
 
 const device = MethodChannel('nearwire/device');
 
@@ -49,25 +54,80 @@ class System extends Services {
     }
   }
 
+  /// False only if the system said no.
   @override
-  Future<void> requestNotifications() async {
+  Future<bool> requestNotifications() async {
     try {
-      await _notes
+      final android = await _notes
           .resolvePlatformSpecificImplementation<
             AndroidFlutterLocalNotificationsPlugin
           >()
           ?.requestNotificationsPermission();
-      await _notes
+      final ios = await _notes
           .resolvePlatformSpecificImplementation<
             IOSFlutterLocalNotificationsPlugin
           >()
           ?.requestPermissions(alert: true, sound: true);
-      await _notes
+      final mac = await _notes
           .resolvePlatformSpecificImplementation<
             MacOSFlutterLocalNotificationsPlugin
           >()
           ?.requestPermissions(alert: true, sound: true);
-    } catch (_) {}
+      return (android ?? ios ?? mac) != false;
+    } catch (_) {
+      return true;
+    }
+  }
+
+  @override
+  DeviceKind get kind {
+    if (Platform.isMacOS) return DeviceKind.mac;
+    if (Platform.isWindows) return DeviceKind.windows;
+    if (Platform.isLinux) return DeviceKind.linux;
+    final view = PlatformDispatcher.instance.views.first;
+    final tablet =
+        view.physicalSize.shortestSide / view.devicePixelRatio >= 600;
+    if (Platform.isIOS) return tablet ? DeviceKind.ipad : DeviceKind.iphone;
+    return tablet ? DeviceKind.tablet : DeviceKind.android;
+  }
+
+  @override
+  bool get canVibrate => Platform.isAndroid || Platform.isIOS;
+
+  File? _chime;
+
+  /// A short, soft tone: two notes.
+  @override
+  Future<void> chime() async {
+    try {
+      var file = _chime;
+      if (file == null) {
+        final folder = await getTemporaryDirectory();
+        file = _chime = File(
+          '${folder.path}${Platform.pathSeparator}nearwire-chime.wav',
+        );
+        await file.writeAsBytes(chimeWav());
+      }
+      if (Platform.isAndroid || Platform.isIOS) {
+        await device.invokeMethod<void>('sound', file.path);
+      } else if (Platform.isMacOS) {
+        await Process.run('afplay', [file.path]);
+      } else if (Platform.isWindows) {
+        await Process.run(
+          'powershell',
+          [
+            '-NoProfile',
+            '-Command',
+            r'(New-Object Media.SoundPlayer $env:NEARWIRE_CHIME).PlaySync()',
+          ],
+          environment: {'NEARWIRE_CHIME': file.path},
+        );
+      } else if (Platform.isLinux) {
+        await Process.run('paplay', [file.path]);
+      }
+    } catch (_) {
+      // Silence is better than an error about a sound.
+    }
   }
 
   @override
@@ -174,4 +234,41 @@ class System extends Services {
       await Process.run('xdg-open', [path]);
     }
   }
+}
+
+/// The chime as a WAV file: 880 then 1175 Hz, each fading out.
+Uint8List chimeWav() {
+  const rate = 22050;
+  final samples = (rate * .68).round();
+  final data = ByteData(44 + samples * 2);
+  void text(int at, String s) {
+    for (var i = 0; i < s.length; i++) {
+      data.setUint8(at + i, s.codeUnitAt(i));
+    }
+  }
+
+  text(0, 'RIFF');
+  data.setUint32(4, 36 + samples * 2, Endian.little);
+  text(8, 'WAVEfmt ');
+  data.setUint32(16, 16, Endian.little);
+  data.setUint16(20, 1, Endian.little);
+  data.setUint16(22, 1, Endian.little);
+  data.setUint32(24, rate, Endian.little);
+  data.setUint32(28, rate * 2, Endian.little);
+  data.setUint16(32, 2, Endian.little);
+  data.setUint16(34, 16, Endian.little);
+  text(36, 'data');
+  data.setUint32(40, samples * 2, Endian.little);
+  for (var i = 0; i < samples; i++) {
+    final t = i / rate;
+    var v = 0.0;
+    for (final (at, hz) in const [(0.0, 880.0), (0.13, 1175.0)]) {
+      final u = t - at;
+      if (u < 0) continue;
+      final level = u < .02 ? u / .02 : exp(-(u - .02) * 9);
+      v += sin(2 * pi * hz * u) * level * .18;
+    }
+    data.setInt16(44 + i * 2, (v.clamp(-1, 1) * 32767).round(), Endian.little);
+  }
+  return data.buffer.asUint8List();
 }

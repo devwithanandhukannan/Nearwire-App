@@ -9,7 +9,6 @@ enum Category {
   videos('Videos'),
   audio('Sounds'),
   documents('Documents'),
-  archives('Archives'),
   other('Other');
 
   const Category(this.label);
@@ -23,7 +22,6 @@ const _types = {
   Category.documents:
       'pdf doc docx xls xlsx ppt pptx txt md rtf csv json xml html htm odt '
       'ods odp pages numbers key epub sql',
-  Category.archives: 'zip rar 7z tar gz bz2 xz dmg iso apk',
 };
 
 final Map<String, Category> _byExtension = {
@@ -96,33 +94,52 @@ enum Age {
   };
 }
 
-/// With no filter, what is directly in [folder]. With one, every matching file
-/// below it. Folders first, then newest first.
-List<Entry> browse(
-  List<Entry> all,
-  String folder, {
+enum Order {
+  newest('Newest'),
+  name('Name'),
+  largest('Largest');
+
+  const Order(this.label);
+  final String label;
+}
+
+/// Files under [root] that pass the filters, sorted. With a [folder], only the
+/// ones below it. [senders] lets the search match who sent a file.
+List<Entry> matching(
+  List<Entry> all, {
+  String? folder,
   String query = '',
   Category? category,
   DateTime? from,
   DateTime? until,
+  Order order = Order.newest,
+  Map<String, String> senders = const {},
 }) {
   final words = query.trim().toLowerCase();
-  final filtering =
-      words.isNotEmpty || category != null || from != null || until != null;
   bool below(Entry e) =>
-      e.path.startsWith('$folder/') || e.path.startsWith('$folder\\');
+      folder == null ||
+      e.path.startsWith('$folder/') ||
+      e.path.startsWith('$folder\\');
   return all.where((e) {
-    if (!filtering) return e.parent == folder;
     if (e.folder || !below(e)) return false;
     if (category != null && categoryOf(e.path) != category) return false;
     if (from != null && e.modified.isBefore(from)) return false;
     if (until != null && e.modified.isAfter(until)) return false;
-    return e.name.toLowerCase().contains(words);
-  }).toList()..sort((a, b) {
-    if (a.folder != b.folder) return a.folder ? -1 : 1;
-    return b.modified.compareTo(a.modified);
-  });
+    return e.name.toLowerCase().contains(words) ||
+        (senders[e.path]?.toLowerCase().contains(words) ?? false);
+  }).toList()..sort(
+    (a, b) => switch (order) {
+      Order.newest => b.modified.compareTo(a.modified),
+      Order.name => a.name.toLowerCase().compareTo(b.name.toLowerCase()),
+      Order.largest => b.bytes.compareTo(a.bytes),
+    },
+  );
 }
+
+/// The folders directly inside [folder], by name.
+List<Entry> foldersIn(List<Entry> all, String folder) =>
+    all.where((e) => e.folder && e.parent == folder).toList()
+      ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
 
 Map<Category, int> totals(List<Entry> all) {
   final sums = {for (final c in Category.values) c: 0};
@@ -184,9 +201,33 @@ Future<void> rename(Entry entry, String name) async {
   );
 }
 
-Future<void> delete(Entry entry) => (entry.folder
-    ? Directory(entry.path).delete(recursive: true)
-    : File(entry.path).delete());
+/// Where deleted files wait, so that Undo can bring them back. Hidden, so it
+/// is never listed.
+String _bin(String root) => join(root, '.nearwire-trash');
+
+/// Sets [entry] aside and returns where it went.
+Future<String> trash(Entry entry, String root) async {
+  await Directory(_bin(root)).create(recursive: true);
+  final target = await freeName(_bin(root), entry.name);
+  await (entry.folder ? Directory(entry.path) : File(entry.path)).rename(
+    target,
+  );
+  return target;
+}
+
+Future<void> restore(Entry entry, String trashed) async {
+  final target = await freeName(entry.parent, entry.name);
+  await (entry.folder ? Directory(trashed) : File(trashed)).rename(target);
+}
+
+/// Really deletes everything set aside.
+Future<void> emptyTrash(String root) async {
+  try {
+    await Directory(_bin(root)).delete(recursive: true);
+  } on FileSystemException {
+    // Nothing there.
+  }
+}
 
 /// Moves the loose files in [folder] into one folder per kind.
 Future<int> tidy(List<Entry> all, String folder) async {

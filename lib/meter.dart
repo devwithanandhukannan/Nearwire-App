@@ -1,91 +1,71 @@
-// Speed and time remaining, worked out from progress reports.
+// Speed and time left, the same rules as the design's meter.js, so the numbers
+// do not jump around:
+// - "now" speed is smoothed over about 0.8 s, so it can be read
+// - time left uses a steadier 6 s average, blended with the last known speed
+//   to that device for the first 3 s
+// - the time shown counts down by itself and only corrects when it is more
+//   than 12% (or 1 s) out
 
 import 'dart:math';
 
 class Meter {
-  Meter({DateTime Function()? clock}) : _clock = clock ?? DateTime.now;
+  Meter(this.total, [this.files = 1, this.prior = 0]);
 
-  final DateTime Function() _clock;
+  /// Bytes in the whole transfer.
+  int total;
+  final int files;
 
-  /// Recent (time, bytes done) pairs, covering about [_window].
-  final List<(DateTime, int)> _samples = [];
-  static const _window = Duration(seconds: 2);
+  /// Bytes per second last time, or 0.
+  final double prior;
 
-  /// Speed over time, for the graph. Newest last.
-  final List<double> history = [];
+  double done = 0, seconds = 0, peak = 0;
+  double _fast = 0, _steady = 0;
+  double? _left;
+  bool _fixing = false;
+  final List<(double, double)> _window = [];
 
-  double current = 0;
-  double peak = 0;
-  double _smooth = 0;
-  int _moved = 0;
-  Duration _active = Duration.zero;
-  int? _done;
-
-  /// Bytes per second over the whole transfer, pauses left out.
-  double get average =>
-      _active.inMilliseconds == 0 ? 0 : _moved * 1000 / _active.inMilliseconds;
-
-  Duration get active => _active;
-
-  void add(int done) {
-    final now = _clock();
-    if (_samples.isNotEmpty) {
-      final dt = now.difference(_samples.last.$1);
-      _active += dt;
-      // A resumed transfer can report less than before; never count that back.
-      _moved += max(0, done - _done!);
+  /// [bytes] moved during the last [dt] seconds.
+  void add(num bytes, double dt) {
+    if (dt <= 0) return;
+    done = min(total.toDouble(), done + bytes);
+    seconds += dt;
+    final v = bytes / dt;
+    double mix(double k) => 1 - exp(-dt / k);
+    _fast += (v - _fast) * mix(.8);
+    _steady += (v - _steady) * mix(6);
+    _window.add((seconds, bytes.toDouble()));
+    while (_window.isNotEmpty && _window.first.$1 <= seconds - 1 + 1e-6) {
+      _window.removeAt(0);
     }
-    _done = done;
-    _samples.add((now, done));
-    while (_samples.length > 2 && now.difference(_samples[1].$1) >= _window) {
-      _samples.removeAt(0);
+    if (seconds >= 1) {
+      peak = max(peak, _window.fold(0, (sum, x) => sum + x.$2));
     }
-    final (first, from) = _samples.first;
-    final span = now.difference(first).inMilliseconds;
-    // Too short a span gives wild numbers.
-    if (span < 300) return;
-    current = max(0, done - from) * 1000 / span;
-    peak = max(peak, current);
-    // Each report moves the smoothed speed more the longer it covers.
-    final dt = _samples.length < 2
-        ? 0.0
-        : now.difference(_samples[_samples.length - 2].$1).inMilliseconds /
-              1000;
-    _smooth = _smooth == 0
-        ? current
-        : _smooth + (current - _smooth) * (1 - exp(-dt / 4));
-    history.add(current);
-    if (history.length > 60) history.removeAt(0);
+    final steady = _steady / (1 - exp(-seconds / 6));
+    final trust = prior > 0 ? min(1.0, seconds / 3) : 1.0;
+    final speed = prior * (1 - trust) + steady * trust;
+    final rest = total - done;
+    final raw = speed > 0
+        ? rest / speed + files * (rest / max(1, total)) * .004
+        : double.infinity;
+    final left = _left;
+    if (left == null || !left.isFinite) {
+      _left = raw;
+      return;
+    }
+    var next = max(0.0, left - dt);
+    final off = (raw - next).abs();
+    if (off > max(1, raw * .12)) _fixing = true;
+    if (off < max(.3, raw * .03)) _fixing = false;
+    if (_fixing && raw.isFinite) next += (raw - next) * .25;
+    _left = next;
   }
 
-  /// Forget the recent past, so a pause does not count as slowness.
-  void pause() {
-    _samples.clear();
-    current = 0;
-  }
+  double get now => seconds > 0 ? _fast / (1 - exp(-seconds / .8)) : 0;
+  double get average => seconds > 0 ? done / seconds : 0;
 
-  /// Mostly the smoothed recent speed, steadied by the average.
-  Duration? remaining(int total) {
-    final done = _done;
-    if (done == null || _active < const Duration(seconds: 1)) return null;
-    final rate = 0.75 * _smooth + 0.25 * average;
-    if (rate < 1) return null;
-    return Duration(seconds: (max(0, total - done) / rate).ceil());
-  }
-}
+  /// Whether [left] is worth showing.
+  bool get ready => (prior > 0 || seconds > 1) && (_left?.isFinite ?? false);
 
-String speed(double bytesPerSecond) {
-  if (bytesPerSecond >= 1 << 30) {
-    return '${(bytesPerSecond / (1 << 30)).toStringAsFixed(2)} GB/s';
-  }
-  if (bytesPerSecond >= 1 << 20) {
-    return '${(bytesPerSecond / (1 << 20)).toStringAsFixed(1)} MB/s';
-  }
-  return '${(bytesPerSecond / 1024).round()} KB/s';
-}
-
-String duration(Duration d) {
-  if (d.inSeconds < 60) return '${max(1, d.inSeconds)} s';
-  if (d.inMinutes < 60) return '${d.inMinutes} min ${d.inSeconds % 60} s';
-  return '${d.inHours} h ${d.inMinutes % 60} min';
+  /// Seconds still to go.
+  double get left => _left ?? double.infinity;
 }

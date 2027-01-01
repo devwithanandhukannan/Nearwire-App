@@ -2,21 +2,18 @@
 // stand-in for the engine.
 
 import 'dart:io';
+import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 
 import 'engine.dart' show EngineError;
 import 'meter.dart';
-import 'settings.dart' show Record;
+import 'settings.dart';
+
+export 'format.dart';
 
 typedef Command =
     Map<String, dynamic> Function(String cmd, [Map<String, dynamic> args]);
-
-String size(int bytes) {
-  if (bytes >= 1 << 30) return '${(bytes / (1 << 30)).toStringAsFixed(2)} GB';
-  if (bytes >= 1 << 20) return '${(bytes / (1 << 20)).toStringAsFixed(1)} MB';
-  return '${(bytes / 1024).ceil()} KB';
-}
 
 const _imageTypes = {'jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'heic'};
 
@@ -30,26 +27,21 @@ String extension(String path) {
 
 bool isImage(String path) => _imageTypes.contains(extension(path));
 
-/// "3 photos", "2 files", or the name of a single file.
-String describe(List<String> paths, [int? count]) {
-  final n = count ?? paths.length;
-  if (n == 1 && paths.length == 1) return baseName(paths.first);
-  final photos = paths.isNotEmpty && paths.every(isImage);
-  return '$n ${photos ? 'photo' : 'file'}${n == 1 ? '' : 's'}';
-}
-
-enum Kind { phone, tablet, laptop }
-
-/// A guess from the name, only used to pick an icon.
-Kind kindOf(String name) {
+/// A guess from a device's name, for ones that do not say what they are.
+DeviceKind guessKind(String name) {
   final n = name.toLowerCase();
-  if (RegExp(r'ipad|tablet|\btab\b|sm-[tx]\d').hasMatch(n)) return Kind.tablet;
-  if (RegExp(
-    r'mac|book|desktop|laptop|windows|linux|ubuntu|\bpc\b|-pc',
-  ).hasMatch(n)) {
-    return Kind.laptop;
+  if (n.contains('ipad')) return DeviceKind.ipad;
+  if (n.contains('iphone')) return DeviceKind.iphone;
+  if (RegExp(r'tablet|\btab\b|sm-[tx]\d').hasMatch(n)) return DeviceKind.tablet;
+  if (n.contains('mac')) return DeviceKind.mac;
+  if (RegExp(r'windows|desktop-|\bpc\b|-pc').hasMatch(n)) {
+    return DeviceKind.windows;
   }
-  return Kind.phone;
+  if (RegExp(r'linux|ubuntu|fedora|debian').hasMatch(n)) {
+    return DeviceKind.linux;
+  }
+  if (n.contains('laptop') || n.contains('book')) return DeviceKind.laptop;
+  return DeviceKind.android;
 }
 
 class Device {
@@ -58,7 +50,7 @@ class Device {
     this.fingerprint, {
     this.address,
     this.paired = false,
-    this.avatar,
+    this.picture,
     this.pinnedName,
   });
 
@@ -68,13 +60,22 @@ class Device {
   /// Null when the device is paired but not seen on this network now.
   final String? address;
   final bool paired;
-  final int? avatar;
+
+  /// Its [packPicture], when it says.
+  final int? picture;
 
   /// The name saved when pairing, if the device has since been renamed.
   final String? pinnedName;
 
   /// Whether the engine could mean this device by [peer].
   bool isCalled(String peer) => name == peer || pinnedName == peer;
+
+  DeviceKind get kind => unpackPicture(picture).kind ?? guessKind(name);
+
+  /// Its emoji, or one that stays the same for this device.
+  String get emoji =>
+      avatarFor(unpackPicture(picture).avatar) ??
+      avatars[fingerprint.codeUnits.fold(0, (a, b) => a + b) % avatars.length];
 }
 
 class Picked {
@@ -82,6 +83,8 @@ class Picked {
   final String path;
   final int bytes;
   final bool folder;
+
+  String get name => baseName(path);
 }
 
 /// A question the engine is waiting on.
@@ -103,46 +106,96 @@ class Code extends Question {
   final String code;
 }
 
-class Transfer {
-  Transfer({
+/// One transfer in progress.
+class Job {
+  Job({
     required this.sending,
     required this.peer,
-    required this.what,
+    required this.names,
+    required this.count,
+    required int total,
     this.fingerprint,
-    this.total = 0,
-    DateTime Function()? clock,
-  }) : meter = Meter(clock: clock);
+    this.picked = const [],
+    this.number,
+    this.id,
+    double prior = 0,
+  }) : meter = Meter(total, count, prior);
 
   final Meter meter;
-
   final bool sending;
   final String peer;
-  final String what;
   final String? fingerprint;
-  int done = 0;
-  int total;
-  bool started = false;
-  bool paused = false;
-  bool finished = false;
+  final List<String> names;
+  final int count;
 
-  double get fraction => finished
-      ? 1
-      : total == 0
-      ? 0
-      : (done / total).clamp(0, 1).toDouble();
+  /// What was chosen, when sending.
+  final List<Picked> picked;
+
+  /// The engine's number for an outgoing transfer.
+  final int? number;
+
+  /// The engine's identifier, for an incoming one.
+  String? id;
+
+  /// Names the transfer for the interface.
+  final int serial = _serials++;
+  static int _serials = 0;
+
+  int done = 0;
+  bool started = false;
+
+  /// Paused by the user.
+  bool paused = false;
+
+  /// The connection dropped; the engine is trying again.
+  bool lost = false;
+
+  /// Relative paths of received files.
+  final List<String> saved = [];
+
+  int get total => meter.total;
+  bool get waiting => sending && !started;
+  double get fraction => total == 0 ? 0 : (done / total).clamp(0, 1).toDouble();
+  String get title => count > 1
+      ? '${names.first} and ${count - 1} more'
+      : names.firstOrNull ?? 'Files';
 }
 
-/// Something worth telling the user about even if they are looking elsewhere.
-enum Alert { request, done, failed }
+/// Things that happened which the interface reacts to.
+sealed class Happening {}
+
+/// A question needs an answer.
+class Asked extends Happening {
+  Asked(this.question);
+  final Question question;
+}
+
+/// A transfer ended well.
+class Finished extends Happening {
+  Finished(this.job);
+  final Job job;
+}
+
+/// Something to tell the user, and what to do about it.
+class Told extends Happening {
+  Told(this.title, [this.text = '', this.bad = true]);
+  final String title;
+  final String text;
+  final bool bad;
+}
 
 class Model extends ChangeNotifier {
-  Model(this._command, {this.onNotice, this.onSaved, this.clock});
+  Model(this._command, {DateTime Function()? clock})
+    : _clock = clock ?? DateTime.now;
 
   final Command _command;
-  final DateTime Function()? clock;
+  final DateTime Function() _clock;
 
-  void Function(Alert kind, String title, String body)? onAlert;
+  void Function(Happening)? onEvent;
   void Function()? onHistory;
+
+  /// A received file, relative to [saveTo].
+  void Function(String path)? onSaved;
 
   /// Newest first.
   final List<Record> history = [];
@@ -150,59 +203,72 @@ class Model extends ChangeNotifier {
   /// Counts up whenever the files on disk may have changed.
   int libraryVersion = 0;
 
-  /// A short message for the user.
-  void Function(String message)? onNotice;
-
-  /// A received file, relative to [saveTo].
-  void Function(String path)? onSaved;
-
   String? name;
-  int? avatar;
+  int? picture;
 
   /// Set on macOS, where a blocked network has its own fix.
   bool macOS = false;
   String? saveTo;
   String? address;
   final List<Picked> picked = [];
-  final List<String> received = [];
   final List<Question> questions = [];
-  Transfer? transfer;
+
+  /// Transfers in progress, oldest first.
+  final List<Job> jobs = [];
+
+  /// Speeds over the last few seconds, newest last, for the graph.
+  final List<double> samples = [];
+
+  /// Speeds per device from earlier transfers, by fingerprint.
+  Map<String, double> speeds = {};
 
   final Map<String, (Device, int)> _found = {};
   List<Device> _paired = [];
-  Device? _pairingThenSend;
-  Offer? _accepted;
+
+  /// The device being paired with, if any.
+  Device? connecting;
+
+  /// What to send as soon as it has paired.
+  bool _sendWhenPaired = false;
+
+  /// Accepted offers that have not started moving yet.
+  final List<Offer> _accepted = [];
+
+  /// Finished searches, to know when "nothing nearby" means something.
+  int searches = 0;
   bool _searching = false;
-  List<Picked> _sending = [];
 
   Question? get question => questions.firstOrNull;
-  bool get busy => transfer != null && !transfer!.finished;
-  bool get reaching => _pairingThenSend != null;
-  Device? get reachingDevice => _pairingThenSend;
-  List<String> get pickedPaths => [for (final p in picked) p.path];
+  bool get busy => jobs.isNotEmpty;
   int get pickedBytes => picked.fold(0, (sum, p) => sum + p.bytes);
+  Job? jobFor(String fingerprint) =>
+      jobs.where((j) => j.fingerprint == fingerprint).firstOrNull;
+
+  Device _withPin(Device d) => Device(
+    d.name,
+    d.fingerprint,
+    address: d.address,
+    paired: isPaired(d.fingerprint),
+    picture: d.picture,
+    pinnedName: _pinned(d.fingerprint),
+  );
+
+  /// Devices seen on this network now.
+  List<Device> get nearby =>
+      [for (final (d, _) in _found.values) _withPin(d)]
+        ..sort((a, b) => a.name.compareTo(b.name));
+
+  /// Paired devices, seen or not.
+  List<Device> get paired => _paired;
 
   /// Devices seen now, then paired ones that are not.
-  List<Device> get devices {
-    final seen = [
-      for (final (d, _) in _found.values)
-        Device(
-          d.name,
-          d.fingerprint,
-          address: d.address,
-          paired: _isPaired(d.fingerprint),
-          avatar: d.avatar,
-          pinnedName: _pinned(d.fingerprint),
-        ),
-    ]..sort((a, b) => a.name.compareTo(b.name));
-    return [
-      ...seen,
-      for (final p in _paired)
-        if (!_found.containsKey(p.fingerprint)) p,
-    ];
-  }
+  List<Device> get devices => [
+    ...nearby,
+    for (final p in _paired)
+      if (!_found.containsKey(p.fingerprint)) p,
+  ];
 
-  bool _isPaired(String fingerprint) =>
+  bool isPaired(String fingerprint) =>
       _paired.any((p) => p.fingerprint == fingerprint);
 
   String? _pinned(String fingerprint) => _paired
@@ -210,9 +276,15 @@ class Model extends ChangeNotifier {
       .map((p) => p.name)
       .firstOrNull;
 
+  /// The device the engine means by [peer].
+  Device? deviceCalled(String peer) =>
+      devices.where((d) => d.isCalled(peer)).firstOrNull;
+
   /// What a device calls itself now, given the name the engine knows it by.
-  String displayName(String peer) =>
-      devices.where((d) => d.isCalled(peer)).firstOrNull?.name ?? peer;
+  String displayName(String peer) => deviceCalled(peer)?.name ?? peer;
+
+  void _tell(String title, [String text = '', bool bad = true]) =>
+      onEvent?.call(Told(title, text, bad));
 
   Map<String, dynamic>? run(
     String cmd, [
@@ -221,22 +293,18 @@ class Model extends ChangeNotifier {
     try {
       return _command(cmd, args);
     } on EngineError catch (e) {
-      onNotice?.call(e.message);
+      final (title, text) = _explain(e.message);
+      _tell(title, text);
       return null;
     }
   }
 
-  void start(
-    String home,
-    String deviceName,
-    String saveFolder, [
-    int? picture,
-  ]) {
-    avatar = picture;
+  void start(String home, String deviceName, String saveFolder, [int? shown]) {
+    picture = shown;
     final info = run('start', {
       'home': home,
       'name': deviceName,
-      'avatar': ?picture,
+      'avatar': ?shown,
     });
     if (info == null) return;
     name = info['name'] as String;
@@ -248,15 +316,16 @@ class Model extends ChangeNotifier {
   }
 
   /// Changes what others see. Returns false if it cannot be done right now.
-  bool setProfile(String newName, int? picture) {
+  bool setProfile(String newName, int shown) {
+    if (newName == name && shown == picture) return true;
     if (busy) {
-      onNotice?.call('Wait for the transfer to finish');
+      _tell('Not changed yet', 'Wait for the transfer to finish.');
       return false;
     }
-    final info = run('profile', {'name': newName, 'avatar': ?picture});
+    final info = run('profile', {'name': newName, 'avatar': shown});
     if (info == null) return false;
     name = info['name'] as String;
-    avatar = picture;
+    picture = shown;
     listen();
     return true;
   }
@@ -290,12 +359,19 @@ class Model extends ChangeNotifier {
     notifyListeners();
   }
 
-  int? get freeSpace => run('space', {'dir': saveTo})?['free'] as int?;
-
-  void clearHistory() {
-    history.clear();
-    onHistory?.call();
-    notifyListeners();
+  /// Free and total bytes where files are saved.
+  ({int free, int total})? get space {
+    if (saveTo == null) return null;
+    try {
+      final result = _command('space', {'dir': saveTo});
+      final free = result['free'] as int?;
+      return free == null
+          ? null
+          : (free: free, total: result['total'] as int? ?? 0);
+    } on EngineError {
+      // The folder may not exist yet. Not worth a message.
+      return null;
+    }
   }
 
   void add(Iterable<Picked> items) {
@@ -303,7 +379,6 @@ class Model extends ChangeNotifier {
       if (picked.any((p) => p.path == item.path)) continue;
       picked.add(item);
     }
-    if (transfer?.finished ?? false) transfer = null;
     notifyListeners();
   }
 
@@ -323,7 +398,7 @@ class Model extends ChangeNotifier {
           items.add(Picked(path, await File(path).length()));
         }
       } on FileSystemException {
-        onNotice?.call('Could not read ${baseName(path)}');
+        _tell('Couldn’t read that', '${baseName(path)} was not added.');
       }
     }
     add(items);
@@ -334,59 +409,62 @@ class Model extends ChangeNotifier {
     notifyListeners();
   }
 
-  void clear() {
-    picked.clear();
+  /// Pairs with a device: both people compare a code. Then, if [thenSend],
+  /// the chosen files go.
+  void connect(Device device, {bool thenSend = false}) {
+    if (device.paired || device.address == null) return;
+    connecting = device;
+    _sendWhenPaired = thenSend;
+    if (run('pair', {'address': device.address}) == null) connecting = null;
     notifyListeners();
   }
 
-  /// Ends the "sent" or "received" screen.
-  void done() {
-    transfer = null;
+  void stopConnecting() {
+    connecting = null;
     notifyListeners();
   }
 
-  /// One tap: pairs first if needed (both sides compare a code), then sends.
+  /// Sends the chosen files to a paired device, or pairs first.
   void sendTo(Device device) {
-    if (picked.isEmpty || busy || reaching) return;
-    if (device.paired) {
-      _send(device.name, device.fingerprint, {
-        'fingerprint': device.fingerprint,
-        'address': ?device.address,
-      });
-    } else if (device.address != null) {
-      _pairingThenSend = device;
-      if (run('pair', {'address': device.address}) == null) {
-        _pairingThenSend = null;
-      }
-      notifyListeners();
-    }
+    if (picked.isEmpty || jobFor(device.fingerprint) != null) return;
+    if (!device.paired) return connect(device, thenSend: true);
+    _send(device.name, device.fingerprint, {
+      'fingerprint': device.fingerprint,
+      'address': ?device.address,
+    });
   }
 
   void sendWithTicket(String ticket) {
-    if (picked.isEmpty || busy) return;
+    if (picked.isEmpty) return;
     _send('the other device', null, {'ticket': ticket.trim()});
   }
 
   void _send(String peer, String? fingerprint, Map<String, dynamic> target) {
-    _sending = List.of(picked);
-    transfer = Transfer(
-      sending: true,
-      peer: peer,
-      fingerprint: fingerprint,
-      what: describe(pickedPaths),
-      total: pickedBytes,
-      clock: clock,
+    final sending = List.of(picked);
+    final result = run('send', {
+      ...target,
+      'files': [for (final p in sending) p.path],
+    });
+    if (result == null) return;
+    if (jobs.isEmpty) samples.clear();
+    jobs.add(
+      Job(
+        sending: true,
+        peer: peer,
+        fingerprint: fingerprint,
+        names: [for (final p in sending) p.name],
+        count: sending.length,
+        total: sending.fold(0, (sum, p) => sum + p.bytes),
+        picked: sending,
+        number: result['job'] as int?,
+        prior: speeds[fingerprint] ?? 0,
+      ),
     );
-    if (run('send', {...target, 'files': pickedPaths}) == null) transfer = null;
     notifyListeners();
   }
 
-  void pairByAddress(String address) =>
-      run('pair', {'address': address.trim()});
-
-  void stopReaching() {
-    _pairingThenSend = null;
-    notifyListeners();
+  void pairByAddress(String text) {
+    run('pair', {'address': text.trim()});
   }
 
   void forget(Device device) {
@@ -394,28 +472,41 @@ class Model extends ChangeNotifier {
     refreshPeers();
   }
 
-  void togglePause() {
-    final t = transfer;
-    if (t == null || !t.sending) return;
-    t.paused = !t.paused;
-    if (t.paused) t.meter.pause();
-    run(t.paused ? 'pause' : 'resume');
+  /// Only the sending side can pause.
+  void togglePause(Job job) {
+    if (!job.sending || !job.started) return;
+    job.paused = !job.paused;
+    run(job.paused ? 'pause' : 'resume', {'job': job.number});
     notifyListeners();
   }
 
-  void cancel() {
-    run('cancel');
-    // A paused incoming transfer has no connection left to report back.
-    final t = transfer;
-    if (t != null && !t.sending && t.paused) transfer = null;
+  void cancel(Job job) {
+    run('cancel', {if (job.sending) 'job': job.number});
+    // A stopped incoming transfer may have no connection left to report back.
+    if (!job.sending && (job.lost || job.paused)) _end(job, ok: false);
     notifyListeners();
   }
 
   void answer(Question q, bool yes) {
     questions.remove(q);
-    if (yes && q is Offer) _accepted = q;
-    if (!yes && q is Code) _pairingThenSend = null;
+    if (yes && q is Offer) _accepted.add(q);
+    if (!yes && q is Code) connecting = null;
     run('answer', {'id': q.id, 'yes': yes});
+    notifyListeners();
+  }
+
+  /// Moves the meters on by [dt] seconds. Called steadily while transferring,
+  /// so a stall shows as a stall.
+  void tick(double dt) {
+    if (jobs.isEmpty) return;
+    var speed = 0.0;
+    for (final j in jobs) {
+      if (!j.started || j.paused) continue;
+      j.meter.add(max(0, j.done - j.meter.done), dt);
+      speed += j.meter.now;
+    }
+    samples.add(speed);
+    if (samples.length > 80) samples.removeAt(0);
     notifyListeners();
   }
 
@@ -423,6 +514,7 @@ class Model extends ChangeNotifier {
     switch (e['type']) {
       case 'found':
         _searching = false;
+        searches++;
         final seen = <String>{};
         for (final d in e['devices'] as List) {
           seen.add(d['fingerprint']);
@@ -431,7 +523,7 @@ class Model extends ChangeNotifier {
               d['name'],
               d['fingerprint'],
               address: d['address'],
-              avatar: d['avatar'],
+              picture: d['avatar'],
             ),
             0,
           );
@@ -455,160 +547,215 @@ class Model extends ChangeNotifier {
           e['total'],
         );
         questions.add(offer);
-        onAlert?.call(
-          Alert.request,
-          '${displayName(offer.peer)} wants to send',
-          '${describe(offer.names, offer.count)} · ${size(offer.total)}',
-        );
+        onEvent?.call(Asked(offer));
       case 'code':
-        questions.add(Code(e['id'], e['peer'], e['code']));
-        onAlert?.call(
-          Alert.request,
-          'Pair with ${e['peer']}?',
-          'Open NearWire and compare the code.',
-        );
+        final code = Code(e['id'], e['peer'], e['code']);
+        questions.add(code);
+        onEvent?.call(Asked(code));
       case 'answered':
         questions.removeWhere((q) => q.id == e['id']);
       case 'state':
-        _state(e['state']);
+        _state(e);
       case 'progress':
-        final t = _current();
-        t.started = true;
-        t.done = e['done'];
-        t.total = e['total'];
-        t.meter.add(t.done);
+        final job = _jobOf(e);
+        if (job == null) break;
+        job.started = true;
+        if (job.lost) _back(job);
+        // Bytes arriving means the sender has carried on.
+        if (!job.sending) job.paused = false;
+        job.done = e['done'];
+        if ((e['total'] as int) > 0) job.meter.total = e['total'];
       case 'saved':
-        received.insert(0, e['path']);
+        final path = e['path'] as String;
+        _jobOf(e)?.saved.add(path);
         libraryVersion++;
-        onSaved?.call(e['path']);
+        onSaved?.call(path);
       case 'paired':
-        onNotice?.call('Paired with ${e['name']}');
+        _tell('Paired', 'With ${e['name']}.', false);
         refreshPeers();
-        final next = _pairingThenSend;
-        if (next != null && _isPaired(next.fingerprint)) {
-          _pairingThenSend = null;
-          sendTo(
-            Device(
-              next.name,
-              next.fingerprint,
-              address: next.address,
-              paired: true,
-            ),
-          );
+        final next = connecting;
+        if (next != null && isPaired(next.fingerprint)) {
+          connecting = null;
+          if (_sendWhenPaired) sendTo(_withPin(next));
         }
       case 'sent':
-        if (e['state'] == 'completed') {
-          final t = transfer;
-          if (t != null) {
-            t.finished = true;
-            _record(t, ok: true);
-          }
-          // Only what went; anything added meanwhile stays for next time.
-          picked.removeWhere(_sending.contains);
-        } else {
-          if (transfer != null) _record(transfer!, ok: false);
-          transfer = null;
-          onNotice?.call('Cancelled');
-        }
+        final job = jobs.where((j) => j.number == e['job']).firstOrNull;
+        if (job != null) _end(job, ok: e['state'] == 'completed');
+        if (e['state'] != 'completed') _tell('Cancelled', '', false);
       case 'failed':
-        _pairingThenSend = null;
-        if (transfer?.sending ?? false) {
-          _record(transfer!, ok: false);
-          transfer = null;
-        }
-        onNotice?.call(_explain(e['message']));
-        onAlert?.call(Alert.failed, 'Not sent', _explain(e['message']));
+        final job = jobs.where((j) => j.number == e['job']).firstOrNull;
+        if (e['job'] == null) connecting = null;
+        if (job != null) _end(job, ok: false);
+        final (title, text) = _explain(e['message']);
+        _tell(title, text);
       case 'problem':
         _searching = false;
-        onNotice?.call(e['message']);
+        // While sending, the engine reports why it is retrying.
+        final job = jobs.where((j) => j.number == e['job']).firstOrNull;
+        if (job == null) {
+          final (title, text) = _explain(e['message']);
+          _tell(title, text);
+        } else if (!job.lost) {
+          job.lost = true;
+          final (title, text) = _explain(e['message']);
+          _tell(
+            title.startsWith('Not enough') ? title : 'Connection lost',
+            title.startsWith('Not enough') ? text : 'Trying again.',
+          );
+        }
     }
     notifyListeners();
   }
 
-  void _record(Transfer t, {required bool ok}) {
-    final peer = displayName(t.peer);
+  void _back(Job job) {
+    job.lost = false;
+    _tell('Transfer resumed', 'It carries on where it stopped.', false);
+  }
+
+  /// The transfer an engine event belongs to, creating an incoming one.
+  Job? _jobOf(Map<String, dynamic> e) {
+    final number = e['job'];
+    if (number != null) {
+      return jobs.where((j) => j.number == number).firstOrNull;
+    }
+    final id = e['id'] as String?;
+    final known = jobs.where((j) => !j.sending && j.id == id).firstOrNull;
+    if (known != null) return known;
+    final total = e['total'] as int?;
+    final offer =
+        _accepted.where((o) => o.total == total).firstOrNull ??
+        _accepted.firstOrNull;
+    _accepted.remove(offer);
+    if (jobs.isEmpty) samples.clear();
+    final peer = offer?.peer ?? 'a paired device';
+    final device = deviceCalled(peer);
+    final job = Job(
+      sending: false,
+      peer: peer,
+      fingerprint: device?.fingerprint,
+      names: offer?.names ?? const ['Files'],
+      count: offer?.count ?? 1,
+      total: offer?.total ?? total ?? 0,
+      id: id,
+      prior: speeds[device?.fingerprint] ?? 0,
+    );
+    jobs.add(job);
+    return job;
+  }
+
+  void _state(Map<String, dynamic> e) {
+    final state = e['state'] as String;
+    if (e['job'] == null && state == 'ready') return;
+    // Cancelling something already gone must not bring it back.
+    if (e['job'] == null &&
+        (state == 'cancelled' || state == 'completed') &&
+        !jobs.any((j) => j.id == e['id']) &&
+        _accepted.isEmpty) {
+      return;
+    }
+    final job = _jobOf(e);
+    if (job == null) return;
+    switch (state) {
+      case 'sending':
+        job.started = true;
+        job.paused = false;
+        if (job.lost) _back(job);
+      case 'paused':
+        job.started = true;
+        // Not asked for here, so the connection has gone.
+        if (!job.paused) {
+          if (job.sending) {
+            job.lost = true;
+          } else {
+            job.paused = true;
+          }
+        }
+      // The sender's end is reported by 'sent'.
+      case 'completed' when !job.sending:
+        job.done = job.total;
+        _end(job, ok: true);
+        libraryVersion++;
+      case 'cancelled' when !job.sending:
+        _end(job, ok: false);
+        _tell('Cancelled', '', false);
+    }
+  }
+
+  void _end(Job job, {required bool ok}) {
+    if (!jobs.remove(job)) return;
+    // The last reports may not have reached the meter yet.
+    if (ok) {
+      job.done = job.total;
+      job.meter.add(
+        max(0, job.total - job.meter.done),
+        job.meter.seconds == 0 ? .1 : .001,
+      );
+      if (job.fingerprint != null && job.meter.seconds > .5) {
+        speeds[job.fingerprint!] = job.meter.average;
+      }
+      // Only what went; anything added meanwhile stays for next time.
+      if (job.sending) picked.removeWhere(job.picked.contains);
+    }
+    final device = deviceCalled(job.peer);
     history.insert(
       0,
       Record(
-        sending: t.sending,
-        peer: peer,
-        what: t.what,
-        bytes: ok ? t.total : t.done,
-        when: (clock ?? DateTime.now)(),
+        sending: job.sending,
+        peer: device?.name ?? job.peer,
+        names: job.names.take(5).toList(),
+        count: job.count,
+        bytes: ok ? job.total : job.done,
+        when: _clock(),
         ok: ok,
-        seconds: t.meter.active.inMilliseconds / 1000,
-        average: t.meter.average,
-        peak: t.meter.peak,
+        seconds: job.meter.seconds,
+        average: job.meter.average,
+        peak: job.meter.peak,
+        picture: device?.picture,
       ),
     );
     if (history.length > 200) history.removeLast();
     onHistory?.call();
-    if (ok) {
-      onAlert?.call(
-        Alert.done,
-        t.sending ? 'Sent to $peer' : 'Received from $peer',
-        '${t.what} · ${size(t.total)}',
-      );
-    }
+    if (ok) onEvent?.call(Finished(job));
   }
 
-  /// Says what to do, where the engine only says what happened.
-  String _explain(String error) {
+  /// Says what happened and what to do next.
+  (String, String) _explain(String error) {
     final lower = error.toLowerCase();
+    if (lower.contains('disk full') || lower.contains('diskfull')) {
+      return (
+        'Not enough space',
+        'Free some space on the receiving device, then send again.',
+      );
+    }
+    if (lower.contains('rejected')) {
+      return ('Declined', 'They did not accept the files.');
+    }
     if (macOS && lower.contains('no route to host')) {
-      return 'macOS is blocking this. Allow NearWire in System Settings → '
-          'Privacy & Security → Local Network.';
+      return (
+        'macOS is blocking this',
+        'Allow NearWire in System Settings, Privacy & Security, Local Network.',
+      );
     }
     if (lower.contains('timed out') ||
         lower.contains('no route to host') ||
+        lower.contains('unreachable') ||
+        lower.contains('reset by peer') ||
+        lower.contains('broken pipe') ||
         lower.contains('refused')) {
-      return 'Couldn’t reach them. Keep NearWire open on both, '
-          'on the same Wi-Fi.';
+      return (
+        'Couldn’t reach them',
+        'Keep NearWire open on both, on the same Wi-Fi.',
+      );
     }
-    return error;
-  }
-
-  /// The transfer an engine event belongs to, creating the incoming one.
-  Transfer _current() {
-    final t = transfer;
-    if (t != null && !t.finished) return t;
-    final offer = _accepted;
-    return transfer = Transfer(
-      sending: false,
-      peer: offer?.peer ?? 'a paired device',
-      what: offer == null ? 'Files' : describe(offer.names, offer.count),
-      total: offer?.total ?? 0,
-      clock: clock,
-    );
-  }
-
-  void _state(String state) {
-    // The sender's end is reported by 'sent'.
-    if (transfer?.sending ?? false) {
-      if (state == 'sending') transfer!.started = true;
-      if (state == 'paused') transfer!.paused = true;
-      if (state == 'sending') transfer!.paused = false;
-      return;
+    if (lower.contains('pairing')) {
+      return ('Not connected', 'Try again and compare the code.');
     }
-    switch (state) {
-      case 'completed':
-        final t = _current();
-        if (!t.finished) {
-          t.finished = true;
-          _record(t, ok: true);
-        }
-        libraryVersion++;
-        _accepted = null;
-      case 'cancelled':
-        if (transfer != null) _record(transfer!, ok: false);
-        transfer = null;
-        _accepted = null;
-        onNotice?.call('Cancelled');
-      default:
-        final t = _current();
-        t.started = true;
-        t.paused = state == 'paused';
-        if (t.paused) t.meter.pause();
+    if (lower.contains('identity key')) {
+      return (
+        'This device has changed',
+        'Forget it in Settings, then pair again.',
+      );
     }
+    return ('That didn’t work', error);
   }
 }

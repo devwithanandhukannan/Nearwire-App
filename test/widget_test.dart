@@ -3,69 +3,75 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nearwire/app.dart';
 import 'package:nearwire/library.dart';
+import 'package:nearwire/main.dart';
 import 'package:nearwire/model.dart';
-import 'package:nearwire/motion.dart';
-import 'package:nearwire/pages/setup_page.dart';
-import 'package:nearwire/pages/shell.dart';
 import 'package:nearwire/settings.dart';
+import 'package:nearwire/theme.dart';
 
 import 'fakes.dart';
 
-/// Long enough for the springs to finish. Some things animate for ever, so
-/// there is no waiting for everything to stop.
+/// Long enough for the springs to finish. Some things move for ever, so there
+/// is no waiting for everything to stop.
 Future<void> settle(WidgetTester tester) async {
-  for (var i = 0; i < 3; i++) {
-    await tester.pump(const Duration(milliseconds: 500));
+  for (var i = 0; i < 4; i++) {
+    await tester.pump(const Duration(milliseconds: 300));
   }
 }
 
-Future<void> show(WidgetTester tester, Widget child, Size screen) async {
+Future<void> show(
+  WidgetTester tester,
+  App app,
+  Size screen, {
+  Brightness brightness = Brightness.light,
+}) async {
   tester.view.physicalSize = screen;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
-  await tester.pumpWidget(MaterialApp(home: Scaffold(body: child)));
+  await tester.pumpWidget(
+    MaterialApp(
+      theme: themeFor(
+        brightness == Brightness.dark ? Palette.night : Palette.light,
+      ),
+      home: Root(app),
+    ),
+  );
   await settle(tester);
 }
 
-Future<void> shell(WidgetTester tester, App app, Size screen) => show(
-  tester,
-  ListenableBuilder(listenable: app.model, builder: (_, _) => Shell(app)),
-  screen,
-);
+/// Takes the screen down so that no timer is left running.
+Future<void> close(WidgetTester tester, App app) async {
+  await tester.pumpWidget(const SizedBox());
+  app.dispose();
+}
 
-void found(App app) => app.model.handle({
-  'type': 'found',
-  'devices': [
-    {'name': 'Studio Mac', 'fingerprint': 'aa', 'address': '10.0.0.3:47100'},
-  ],
-});
+const small = Size(360, 740);
+const phone = Size(390, 844);
+const window = Size(1280, 800);
 
-const phone = Size(390, 800);
-const window = Size(1200, 800);
+final mac = ('Studio Mac', 'aa', packPicture(DeviceKind.mac, 3));
 
 void main() {
   // The real font, so that what fits in the test fits on a device.
   setUpAll(() async {
     TestWidgetsFlutterBinding.ensureInitialized();
+    fontFamily = 'Inter';
     await (FontLoader(
       'Inter',
     )..addFont(rootBundle.load('assets/fonts/Inter.ttf'))).load();
   });
 
-  testWidgets('one tap pairs, then sends once the code is accepted', (
-    tester,
-  ) async {
+  testWidgets('tap pairs, the number is compared, Send sends', (tester) async {
     final (app, engine, _) = fakeApp();
-    await shell(tester, app, phone);
+    await show(tester, app, phone);
+    app.model.handle(found([mac]));
     app.model.add([const Picked('/tmp/report.pdf', 100)]);
-    found(app);
     await settle(tester);
+    expect(find.text('Who is it for?'), findsOneWidget);
 
-    await tester.ensureVisible(find.text('Studio Mac'));
-    await settle(tester);
     await tester.tap(find.text('Studio Mac'));
     await settle(tester);
-    expect(engine.names.last, 'pair');
+    expect(engine.names, contains('pair'));
+    expect(find.text('Connecting'), findsWidgets);
 
     app.model.handle({
       'type': 'code',
@@ -75,24 +81,34 @@ void main() {
     });
     await settle(tester);
     expect(find.text('042 917'), findsOneWidget);
-    await tester.tap(find.text('Same code'));
+    await tester.tap(find.text('Same number'));
     expect(engine.calls.last.$2, {'id': 1, 'yes': true});
 
     engine.peers.add({'name': 'Studio Mac', 'fingerprint': 'aa'});
     app.model.handle({'type': 'paired', 'name': 'Studio Mac'});
-    final send = engine.calls.lastWhere((c) => c.$1 == 'send').$2;
-    expect(send['fingerprint'], 'aa');
-    expect(send['files'], ['/tmp/report.pdf']);
-    app.model.handle({'type': 'sent', 'state': 'completed'});
+    await settle(tester);
+    expect(find.text('Ready to send'), findsOneWidget);
+    expect(engine.names, isNot(contains('send')), reason: 'Send sends');
+
+    await tester.tap(find.text('Send'));
+    await settle(tester);
+    expect(engine.last('send')['files'], ['/tmp/report.pdf']);
+    expect(find.text('Waiting for a yes'), findsOneWidget);
+    app.model.handle({'type': 'progress', 'job': 1, 'done': 50, 'total': 100});
+    await settle(tester);
+    expect(find.text('On its way'), findsOneWidget);
+    expect(find.text('Pause'), findsOneWidget);
+    app.model.handle({'type': 'sent', 'job': 1, 'state': 'completed'});
     await settle(tester);
     expect(find.text('Sent to Studio Mac'), findsOneWidget);
+    await close(tester, app);
   });
 
-  testWidgets('a refused code sends nothing', (tester) async {
-    final (app, engine, _) = fakeApp();
-    await shell(tester, app, window);
+  testWidgets('a refused number sends nothing', (tester) async {
+    final (app, engine, _) = fakeApp(desktop: true);
+    await show(tester, app, window);
+    app.model.handle(found([mac]));
     app.model.add([const Picked('/tmp/report.pdf', 100)]);
-    found(app);
     await settle(tester);
     await tester.tap(find.text('Studio Mac'));
     app.model.handle({
@@ -104,120 +120,214 @@ void main() {
     await settle(tester);
     await tester.tap(find.text('No'));
     expect(engine.calls.last.$2, {'id': 1, 'yes': false});
-    engine.peers.add({'name': 'Studio Mac', 'fingerprint': 'aa'});
-    app.model.handle({'type': 'paired', 'name': 'Studio Mac'});
     expect(engine.names, isNot(contains('send')));
+    await close(tester, app);
   });
 
-  testWidgets('a request can be answered from any page', (tester) async {
+  testWidgets('a request is answered from any page', (tester) async {
     final (app, engine, _) = fakeApp(desktop: true);
-    await shell(tester, app, window);
-    await tester.tap(find.text('Activity'));
+    await show(tester, app, window);
+    await tester.tap(find.bySemanticsLabel('Activity'));
     await settle(tester);
-    app.model.handle({
-      'type': 'approve',
-      'id': 7,
-      'peer': 'Studio Mac',
-      'files': [
-        {'path': 'a.jpg', 'size': 10},
-      ],
-      'count': 1,
-      'total': 1000,
-    });
+    app.model.handle(offer(7, total: 1000000));
     await settle(tester);
-    expect(find.text('Studio Mac wants to send'), findsOneWidget);
+    expect(find.text('Studio Mac wants to share'), findsOneWidget);
     expect(engine.names, isNot(contains('answer')));
     await tester.tap(find.text('Accept'));
     expect(engine.calls.last.$2, {'id': 7, 'yes': true});
-    app.model.handle({'type': 'progress', 'done': 500, 'total': 1000});
+    app.model.handle({
+      'type': 'progress',
+      'id': 'f1',
+      'done': 500000,
+      'total': 1000000,
+    });
+    app.model.tick(1);
     await settle(tester);
-    expect(find.text('Receiving from Studio Mac'), findsOneWidget);
+    expect(find.bySemanticsLabel('Show transfer details'), findsOneWidget);
+    // The bar shows the way back.
     expect(find.text('50%'), findsOneWidget);
-    expect(find.text('Download'), findsOneWidget);
+    await tester.tap(find.bySemanticsLabel('Show the current transfer'));
+    await settle(tester);
+    expect(find.text('Coming to you'), findsOneWidget);
+    expect(find.text('Pause'), findsNothing, reason: 'only a sender pauses');
+    await close(tester, app);
   });
 
-  testWidgets('every page fits a small phone and a wide window', (
+  testWidgets('an offer bigger than the free space cannot be accepted', (
     tester,
   ) async {
-    for (final screen in const [Size(320, 568), Size(900, 600), window]) {
-      final (app, _, services) = fakeApp(desktop: screen.width > 400);
-      services.files = [
-        Entry('/s/Old', 10, DateTime(2027), folder: true),
-        Entry(
-          '/s/a very long file name that goes on and on.pdf',
-          20,
-          DateTime(2027),
-        ),
-      ];
-      await shell(tester, app, screen);
-      app.model.handle({
-        'type': 'found',
-        'devices': [
-          for (var i = 0; i < 7; i++)
-            {'name': 'Device $i', 'fingerprint': '$i', 'address': 'x'},
-        ],
-      });
-      for (final page in ['Files', 'Activity', 'Settings', 'Send']) {
-        await tester.tap(find.text(page).first);
+    final (app, engine, _) = fakeApp();
+    engine.free = 1000;
+    await show(tester, app, small);
+    app.model.handle(offer(7));
+    await settle(tester);
+    expect(find.textContaining('Not enough space'), findsOneWidget);
+    await tester.tap(find.text('Accept'), warnIfMissed: false);
+    expect(engine.names, isNot(contains('answer')));
+    await close(tester, app);
+  });
+
+  testWidgets('every page and bar state fits, light and dark', (tester) async {
+    for (final screen in const [Size(360, 640), phone, window]) {
+      for (final brightness in Brightness.values) {
+        final (app, engine, services) = fakeApp(desktop: screen.width > 700);
+        final root = '/s';
+        services.files = [
+          Entry('$root/Photos', 10, DateTime(2027), folder: true),
+          Entry('$root/Photos/a.heic', 3400000, DateTime(2027)),
+          Entry(
+            '$root/a very long file name that goes on and on.pdf',
+            18200000,
+            DateTime(2027),
+          ),
+        ];
+        app.settings.fresh.add('$root/Photos/a.heic');
+        engine.peers.add({'name': 'Studio Mac', 'fingerprint': 'aa'});
+        app.model.refreshPeers();
+        await show(tester, app, screen, brightness: brightness);
+        void check(String what) => expect(
+          tester.takeException(),
+          isNull,
+          reason: '$what at $screen ${brightness.name}',
+        );
+        check('empty home');
+        app.model.handle(
+          found([
+            mac,
+            ('A phone with a very long name indeed', 'b', 0),
+            ('Office PC', 'c', packPicture(DeviceKind.windows, 7)),
+            ('Pixel', 'd', packPicture(DeviceKind.android, 5)),
+          ]),
+        );
         await settle(tester);
-        expect(tester.takeException(), isNull, reason: '$page at $screen');
+        check('tree of four');
+        app.model.add([
+          for (var i = 0; i < 9; i++) Picked('/tmp/file$i.mp4', 128000000),
+        ]);
+        await settle(tester);
+        check('who is it for');
+        app.link = 'aa';
+        app.update();
+        await settle(tester);
+        check('ready');
+        for (final page in Section.values) {
+          app.go(page);
+          await settle(tester);
+          check(page.label);
+        }
+        app.go(Section.home);
+        app.send();
+        app.model.handle({
+          'type': 'progress',
+          'job': 1,
+          'done': 500000000,
+          'total': 1152000000,
+        });
+        for (var i = 0; i < 30; i++) {
+          app.model.tick(.1);
+        }
+        await tester.pump(const Duration(seconds: 2));
+        await settle(tester);
+        check('sharing');
+        app.toggleNotch();
+        await settle(tester);
+        check('open notch');
+        app.toggleNotch();
+        app.model.handle({'type': 'sent', 'job': 1, 'state': 'completed'});
+        await settle(tester);
+        app.got = 4;
+        app.update();
+        await settle(tester);
+        check('got');
+        app.model.handle(
+          offer(3, files: ['A very long album name.mov', 'b.heic', 'c.pdf']),
+        );
+        await settle(tester);
+        check('offer');
+        await close(tester, app);
       }
-      await tester.pumpWidget(const SizedBox());
     }
   });
 
-  testWidgets('first run goes through setup and remembers it', (tester) async {
-    final (app, engine, _) = fakeApp();
-    app.settings.setupDone = false;
-    await show(
-      tester,
-      ListenableBuilder(listenable: app, builder: (_, _) => SetupPage(app)),
-      phone,
+  testWidgets('seven devices still fit', (tester) async {
+    final (app, _, _) = fakeApp();
+    await show(tester, app, small);
+    app.model.handle(
+      found([for (var i = 0; i < 7; i++) ('Device $i', '$i', null)]),
     );
-    expect(find.text('Welcome to NearWire'), findsOneWidget);
-    await tester.tap(find.text('Continue'));
     await settle(tester);
-    await tester.enterText(find.byType(TextField), 'Asha');
-    await tester.tap(find.text(avatars[1]));
-    await settle(tester);
-    expect(engine.calls.lastWhere((c) => c.$1 == 'profile').$2, {
-      'name': 'Asha',
-      'avatar': 1,
-    });
-    await tester.tap(find.text('Continue'));
-    await settle(tester);
-    await tester.tap(find.text('Start using NearWire'));
-    await settle(tester);
-    expect(app.settings.setupDone, isTrue);
-    expect((app.settings.name, app.settings.avatar), ('Asha', 1));
+    expect(tester.takeException(), isNull);
+    await close(tester, app);
   });
 
-  test('a renamed device is forgotten by the name it was paired under', () {
-    final (app, engine, _) = fakeApp();
-    engine.peers.add({'name': 'Old name', 'fingerprint': 'aa'});
-    app.model.refreshPeers();
-    app.model.handle({
-      'type': 'found',
-      'devices': [
-        {'name': 'New name', 'fingerprint': 'aa', 'address': 'x'},
-      ],
-    });
-    app.model.forget(app.model.devices.single);
-    expect(engine.calls.lastWhere((c) => c.$1 == 'forget').$2, {
-      'name': 'Old name',
-    });
+  testWidgets('setup has four steps and remembers the choices', (tester) async {
+    for (final screen in const [Size(360, 640), window]) {
+      final (app, engine, _) = fakeApp();
+      app.settings.setupDone = false;
+      await show(tester, app, screen);
+      expect(find.text('Share with anyone nearby'), findsOneWidget);
+      await tester.tap(find.text('Get started'));
+      await settle(tester);
+      expect(find.text('Pick your icon'), findsOneWidget);
+      await tester.enterText(find.byType(TextField), 'Asha');
+      await tester.pump();
+      await tester.ensureVisible(find.bySemanticsLabel('Fox'));
+      await tester.tap(find.bySemanticsLabel('Fox'));
+      await settle(tester);
+      expect(engine.last('profile'), {
+        'name': 'Asha',
+        'avatar': packPicture(DeviceKind.android, 0),
+      });
+      await tester.ensureVisible(find.bySemanticsLabel('Tablet'));
+      await settle(tester);
+      await tester.tap(find.bySemanticsLabel('Tablet'));
+      await settle(tester);
+      await tester.tap(find.text('Continue'));
+      await settle(tester);
+      expect(find.text('Where should files go?'), findsOneWidget);
+      await tester.tap(find.text('Continue'));
+      await settle(tester);
+      expect(find.text('Stay in the loop'), findsOneWidget);
+      await tester.tap(find.text('Start sharing'));
+      await settle(tester);
+      expect(app.settings.setupDone, isTrue);
+      expect(
+        (app.settings.name, app.settings.avatar, app.settings.kind),
+        ('Asha', 0, DeviceKind.tablet),
+      );
+      expect(tester.takeException(), isNull, reason: 'setup at $screen');
+      await close(tester, app);
+    }
   });
 
-  testWidgets('the banner appears and leaves by itself', (tester) async {
-    final notice = ValueNotifier<Notice?>(null);
-    await tester.pumpWidget(
-      MaterialApp(home: Stack(children: [Toast(notice)])),
-    );
-    notice.value = Notice('Paired with Studio Mac');
-    await settle(tester);
-    expect(find.text('Paired with Studio Mac'), findsOneWidget);
-    await tester.pump(const Duration(seconds: 5));
-    await settle(tester);
-    expect(find.text('Paired with Studio Mac'), findsNothing);
+  testWidgets('the keyboard can reach and press the bar', (tester) async {
+    final (app, _, _) = fakeApp(desktop: true);
+    await show(tester, app, window);
+    for (var i = 0; i < 40 && app.page == Section.home; i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await settle(tester);
+      // The code sheet is one of the stops.
+      if (find.text('Connect with a code').evaluate().isNotEmpty) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await settle(tester);
+      }
+    }
+    expect(app.page, isNot(Section.home));
+    await close(tester, app);
+  });
+
+  testWidgets('reduced motion stops everything that moves', (tester) async {
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    final (app, _, _) = fakeApp();
+    await show(tester, app, phone);
+    app.model.handle(found([mac]));
+    await tester.pump();
+    // With nothing moving, the screen settles by itself.
+    await tester.pumpAndSettle();
+    await close(tester, app);
   });
 }

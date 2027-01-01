@@ -3,11 +3,17 @@
 import 'dart:convert';
 import 'dart:io';
 
-/// Built-in avatars. Only the position in this list is sent to other devices,
+/// Built-in icons. Only the position in this list is sent to other devices,
 /// so add new ones at the end.
 const avatars = [
   '🦊', '🐼', '🐯', '🦁', '🐨', '🐸', '🐵', '🦉', //
   '🐙', '🦄', '🐳', '🦋', '🌻', '🍉', '🚀', '⚡',
+];
+
+const avatarNames = [
+  'Fox', 'Panda', 'Tiger', 'Lion', 'Koala', 'Frog', 'Monkey', 'Owl', //
+  'Octopus', 'Unicorn', 'Whale', 'Butterfly', 'Sunflower', 'Watermelon',
+  'Rocket', 'Lightning',
 ];
 
 String? avatarFor(int? index) =>
@@ -15,39 +21,109 @@ String? avatarFor(int? index) =>
     ? null
     : avatars[index];
 
-enum Appearance { system, light, dark }
+/// The device types of the design. Sent to others by position, so add new ones
+/// at the end.
+enum DeviceKind {
+  mac('Mac'),
+  windows('Windows'),
+  linux('Linux'),
+  laptop('Laptop'),
+  iphone('iPhone'),
+  android('Android'),
+  ipad('iPad'),
+  tablet('Tablet');
+
+  const DeviceKind(this.label);
+  final String label;
+
+  /// How the type is described under someone else's name.
+  String get long => switch (this) {
+    mac => 'Mac',
+    windows => 'Windows PC',
+    linux => 'Linux PC',
+    laptop => 'Laptop',
+    iphone => 'iPhone',
+    android => 'Android phone',
+    ipad => 'iPad',
+    tablet => 'Tablet',
+  };
+}
+
+/// The one small number a device announces: its type and its icon together.
+int packPicture(DeviceKind kind, int avatar) => (kind.index + 1) * 16 + avatar;
+
+/// Either half can be missing: the command-line tool announces neither, and an
+/// earlier app announced only the icon.
+({DeviceKind? kind, int? avatar}) unpackPicture(int? picture) {
+  if (picture == null || picture < 0) return (kind: null, avatar: null);
+  final kind = picture ~/ 16 - 1;
+  return (
+    kind: kind >= 0 && kind < DeviceKind.values.length
+        ? DeviceKind.values[kind]
+        : null,
+    avatar: picture % 16,
+  );
+}
 
 class Settings {
   String? name;
   int? avatar;
+  DeviceKind? kind;
   String? folder;
-  Appearance appearance = Appearance.system;
+  bool sort = false;
   bool notify = true;
   bool vibrate = true;
+  bool sound = false;
+  bool bits = false;
   bool background = true;
   bool setupDone = false;
+
+  /// Bytes per second last time, by device fingerprint.
+  final Map<String, double> speeds = {};
+
+  /// Files received and not yet opened.
+  final Set<String> fresh = {};
+
+  /// Who sent each received file.
+  final Map<String, String> from = {};
 
   Map<String, dynamic> toJson() => {
     'name': name,
     'avatar': avatar,
+    'kind': kind?.name,
     'folder': folder,
-    'appearance': appearance.name,
+    'sort': sort,
     'notify': notify,
     'vibrate': vibrate,
+    'sound': sound,
+    'bits': bits,
     'background': background,
     'setupDone': setupDone,
+    'speeds': speeds,
+    'fresh': [...fresh],
+    'from': from,
   };
 
-  static Settings fromJson(Map<String, dynamic> json) => Settings()
-    ..name = json['name'] as String?
-    ..avatar = json['avatar'] as int?
-    ..folder = json['folder'] as String?
-    ..appearance =
-        Appearance.values.asNameMap()[json['appearance']] ?? Appearance.system
-    ..notify = json['notify'] as bool? ?? true
-    ..vibrate = json['vibrate'] as bool? ?? true
-    ..background = json['background'] as bool? ?? true
-    ..setupDone = json['setupDone'] as bool? ?? false;
+  static Settings fromJson(Map<String, dynamic> json) {
+    final s = Settings()
+      ..name = json['name'] as String?
+      ..avatar = json['avatar'] as int?
+      ..kind = DeviceKind.values.asNameMap()[json['kind']]
+      ..folder = json['folder'] as String?
+      ..sort = json['sort'] as bool? ?? false
+      ..notify = json['notify'] as bool? ?? true
+      ..vibrate = json['vibrate'] as bool? ?? true
+      ..sound = json['sound'] as bool? ?? false
+      ..bits = json['bits'] as bool? ?? false
+      ..background = json['background'] as bool? ?? true
+      ..setupDone = json['setupDone'] as bool? ?? false;
+    for (final e in (json['speeds'] as Map? ?? {}).entries) {
+      s.speeds[e.key as String] = (e.value as num).toDouble();
+    }
+    s.fresh.addAll([...json['fresh'] as List? ?? []].cast<String>());
+    s.from.addAll((json['from'] as Map? ?? {}).cast<String, String>());
+    return s;
+  }
 }
 
 /// One finished, failed or cancelled transfer.
@@ -55,44 +131,65 @@ class Record {
   const Record({
     required this.sending,
     required this.peer,
-    required this.what,
+    required this.names,
+    required this.count,
     required this.bytes,
     required this.when,
     required this.ok,
     this.seconds = 0,
     this.average = 0,
     this.peak = 0,
+    this.picture,
   });
 
   final bool sending, ok;
-  final String peer, what;
-  final int bytes;
+  final String peer;
+
+  /// The first few file names, and how many files there were.
+  final List<String> names;
+  final int count, bytes;
   final DateTime when;
   final double seconds, average, peak;
+
+  /// The other device's [packPicture].
+  final int? picture;
+
+  String get first => names.firstOrNull ?? 'Files';
+  String get title => count > 1 ? '$first and ${count - 1} more' : first;
 
   Map<String, dynamic> toJson() => {
     'sending': sending,
     'peer': peer,
-    'what': what,
+    'names': names,
+    'count': count,
     'bytes': bytes,
     'when': when.millisecondsSinceEpoch,
     'ok': ok,
     'seconds': seconds,
     'average': average,
     'peak': peak,
+    'picture': picture,
   };
 
-  static Record fromJson(Map<String, dynamic> j) => Record(
-    sending: j['sending'] as bool,
-    peer: j['peer'] as String,
-    what: j['what'] as String,
-    bytes: j['bytes'] as int,
-    when: DateTime.fromMillisecondsSinceEpoch(j['when'] as int),
-    ok: j['ok'] as bool,
-    seconds: (j['seconds'] as num).toDouble(),
-    average: (j['average'] as num).toDouble(),
-    peak: (j['peak'] as num).toDouble(),
-  );
+  static Record fromJson(Map<String, dynamic> j) {
+    // Earlier builds kept one description instead of the names.
+    final names = [
+      ...j['names'] as List? ?? [j['what'] ?? 'Files'],
+    ].cast<String>();
+    return Record(
+      sending: j['sending'] as bool,
+      peer: j['peer'] as String,
+      names: names,
+      count: j['count'] as int? ?? names.length,
+      bytes: j['bytes'] as int,
+      when: DateTime.fromMillisecondsSinceEpoch(j['when'] as int),
+      ok: j['ok'] as bool,
+      seconds: (j['seconds'] as num).toDouble(),
+      average: (j['average'] as num).toDouble(),
+      peak: (j['peak'] as num).toDouble(),
+      picture: j['picture'] as int?,
+    );
+  }
 }
 
 /// Reads and writes both, as small JSON files in the app's own folder.

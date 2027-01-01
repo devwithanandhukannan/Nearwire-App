@@ -2,6 +2,8 @@ package io.github.devwithanandhukannan.nearwire
 
 import android.content.Context
 import android.content.Intent
+import android.media.AudioAttributes
+import android.media.MediaPlayer
 import android.media.MediaScannerConnection
 import android.net.Uri
 import android.net.wifi.WifiManager
@@ -128,6 +130,22 @@ class MainActivity : FlutterActivity() {
                 }
                 if (call.method == "buzz") {
                     buzz()
+                    return@setMethodCallHandler result.success(null)
+                }
+                if (call.method == "sound") {
+                    runCatching {
+                        MediaPlayer().apply {
+                            setAudioAttributes(
+                                AudioAttributes.Builder()
+                                    .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                                    .build()
+                            )
+                            setDataSource(call.arguments as String)
+                            setOnCompletionListener { it.release() }
+                            prepare()
+                            start()
+                        }
+                    }
                     return@setMethodCallHandler result.success(null)
                 }
                 if (call.method == "busy") {

@@ -9,6 +9,7 @@ publish = false
 crate-type = ["staticlib", "cdylib"]
 
 [dependencies]
+fs4 = "0.13"
 nearwire-core = { git = "https://github.com/devwithanandhukannan/Nearwire.git", rev = "b90d420" }
 serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "time", "sync", "macros"] }

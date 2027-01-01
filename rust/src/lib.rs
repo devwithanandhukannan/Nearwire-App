@@ -67,16 +67,9 @@ impl Ui for Bridge {
     }
 
     fn event(&self, event: Event) {
-        self.push(match event {
-            Event::State { state, .. } => json!({"type": "state", "state": name_of(state)}),
-            Event::Progress { done, total, .. } => {
-                json!({"type": "progress", "done": done, "total": total})
-            }
-            Event::FileSaved { path, .. } => json!({"type": "saved", "path": path}),
-            Event::Paired { name } => json!({"type": "paired", "name": name}),
-            Event::Problem { message } => json!({"type": "problem", "message": message}),
-            Event::Connections { .. } => return,
-        });
+        if let Some(json) = describe(event) {
+            self.push(json);
+        }
     }
 }
 
@@ -98,7 +91,57 @@ struct App {
     home: PathBuf,
     avatar: Mutex<Option<u8>>,
     receiver: Mutex<Option<(Receiver, Option<discovery::Advertisement>)>>,
-    sending: Arc<Mutex<Option<Controller>>>,
+    /// Transfers this device is sending, by the number the app was given.
+    sending: Arc<Mutex<HashMap<u64, Controller>>>,
+    jobs: AtomicU64,
+}
+
+/// Reports one outgoing transfer's events under its own number. The engine's
+/// transfer id is made from the files, so two devices sent the same files
+/// would otherwise look like one transfer.
+struct Tagged {
+    job: u64,
+    bridge: Arc<Bridge>,
+}
+
+impl Ui for Tagged {
+    fn approve(&self, request: &Request<'_>) -> bool {
+        self.bridge.approve(request)
+    }
+
+    fn confirm_code(&self, peer: &str, code: u32) -> bool {
+        self.bridge.confirm_code(peer, code)
+    }
+
+    fn event(&self, event: Event) {
+        if let Some(mut json) = describe(event) {
+            json["job"] = json!(self.job);
+            self.bridge.push(json);
+        }
+    }
+}
+
+fn hex(id: &[u8]) -> String {
+    id.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn describe(event: Event) -> Option<Value> {
+    Some(match event {
+        Event::State { transfer, state } => {
+            json!({"type": "state", "id": hex(&transfer), "state": name_of(state)})
+        }
+        Event::Progress {
+            transfer,
+            done,
+            total,
+        } => json!({"type": "progress", "id": hex(&transfer), "done": done, "total": total}),
+        Event::FileSaved { transfer, path } => {
+            json!({"type": "saved", "id": hex(&transfer), "path": path})
+        }
+        Event::Paired { name } => json!({"type": "paired", "name": name}),
+        Event::Problem { message } => json!({"type": "problem", "message": message}),
+        Event::Connections { .. } => return None,
+    })
 }
 
 static APP: OnceLock<App> = OnceLock::new();
@@ -134,8 +177,8 @@ fn avatar_of(command: &Value) -> Option<u8> {
         .and_then(|a| u8::try_from(a).ok())
 }
 
-fn new_engine(home: &Path, name: &str, bridge: Arc<Bridge>) -> Result<Engine, String> {
-    Engine::new(home, name, bridge, Config::default()).map_err(|e| e.to_string())
+fn new_engine(home: &Path, name: &str, ui: Arc<dyn Ui>) -> Result<Engine, String> {
+    Engine::new(home, name, ui, Config::default()).map_err(|e| e.to_string())
 }
 
 fn start(command: &Value) -> Result<Value, String> {
@@ -152,6 +195,7 @@ fn start(command: &Value) -> Result<Value, String> {
             avatar: Mutex::new(avatar_of(command)),
             receiver: Mutex::new(None),
             sending: Arc::default(),
+            jobs: AtomicU64::new(1),
         });
     }
     let app = APP.get().ok_or("not started")?;
@@ -195,7 +239,7 @@ fn run(command: &Value) -> Result<Value, String> {
         }
         // The caller starts receiving again to announce the new name.
         "profile" => {
-            if app.sending.lock().expect("lock").is_some() {
+            if !app.sending.lock().expect("lock").is_empty() {
                 return Err("wait for the transfer to finish".into());
             }
             let renamed = new_engine(&app.home, text(command, "name")?, bridge)?;
@@ -208,7 +252,10 @@ fn run(command: &Value) -> Result<Value, String> {
         "space" => {
             let dir = Path::new(text(command, "dir")?);
             let free = nearwire_core::fsutil::free_space(dir).map_err(|e| e.to_string())?;
-            Ok(json!({"free": free}))
+            // The size of the disk only shapes a picture, so 0 will do if the
+            // system will not say.
+            let total = fs4::total_space(dir).unwrap_or(0);
+            Ok(json!({"free": free, "total": total}))
         }
         "stop" => {
             *app.receiver.lock().expect("lock") = None;
@@ -294,6 +341,12 @@ fn run(command: &Value) -> Result<Value, String> {
             let known: Option<SocketAddr> =
                 command["address"].as_str().and_then(|a| a.parse().ok());
             let sending = app.sending.clone();
+            let job = app.jobs.fetch_add(1, Ordering::Relaxed);
+            let tagged = Arc::new(Tagged {
+                job,
+                bridge: bridge.clone(),
+            });
+            let engine = new_engine(&app.home, &engine.identity().name, tagged)?;
             app.runtime.spawn(async move {
                 let result: Result<State, String> = async {
                     let addr = match (&ticket, known) {
@@ -320,29 +373,41 @@ fn run(command: &Value) -> Result<Value, String> {
                     let transfer = engine
                         .send(Target { addr, fingerprint }, &paths)
                         .map_err(fail)?;
-                    *sending.lock().expect("lock") = Some(transfer.controller());
+                    sending
+                        .lock()
+                        .expect("lock")
+                        .insert(job, transfer.controller());
                     transfer.wait().await.map_err(fail)
                 }
                 .await;
-                *sending.lock().expect("lock") = None;
+                sending.lock().expect("lock").remove(&job);
                 bridge.push(match result {
-                    Ok(state) => json!({"type": "sent", "state": name_of(state)}),
-                    Err(message) => json!({"type": "failed", "message": message}),
+                    Ok(state) => json!({"type": "sent", "job": job, "state": name_of(state)}),
+                    Err(message) => json!({"type": "failed", "job": job, "message": message}),
                 });
             });
-            Ok(json!({}))
+            Ok(json!({"job": job}))
         }
+        // With a job number, that outgoing transfer. Without one, everything
+        // being received.
         "cancel" => {
-            if let Some(sending) = app.sending.lock().expect("lock").as_ref() {
-                sending.cancel();
-            }
-            if let Some((receiver, _)) = app.receiver.lock().expect("lock").as_ref() {
-                receiver.cancel_active();
+            match command["job"].as_u64() {
+                Some(job) => {
+                    if let Some(sending) = app.sending.lock().expect("lock").get(&job) {
+                        sending.cancel();
+                    }
+                }
+                None => {
+                    if let Some((receiver, _)) = app.receiver.lock().expect("lock").as_ref() {
+                        receiver.cancel_active();
+                    }
+                }
             }
             Ok(json!({}))
         }
         "pause" | "resume" => {
-            if let Some(sending) = app.sending.lock().expect("lock").as_ref() {
+            let job = command["job"].as_u64().ok_or("missing job")?;
+            if let Some(sending) = app.sending.lock().expect("lock").get(&job) {
                 if kind == "pause" {
                     sending.pause();
                 } else {
