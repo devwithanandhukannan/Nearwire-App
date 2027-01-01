@@ -8,6 +8,7 @@ import 'package:path_provider/path_provider.dart';
 
 import 'engine.dart' as engine;
 import 'model.dart';
+import 'motion.dart';
 import 'screen.dart';
 import 'theme.dart';
 
@@ -47,7 +48,7 @@ class NearwireApp extends StatefulWidget {
 }
 
 class _NearwireAppState extends State<NearwireApp> {
-  final _messenger = GlobalKey<ScaffoldMessengerState>();
+  final _banner = ValueNotifier<Notice?>(null);
   late final Model _model = Model(engine.command, onNotice: _notice);
   late final AppLifecycleListener _lifecycle;
   final List<Timer> _timers = [];
@@ -69,16 +70,7 @@ class _NearwireAppState extends State<NearwireApp> {
     super.dispose();
   }
 
-  void _notice(String message) {
-    _messenger.currentState
-      ?..clearSnackBars()
-      ..showSnackBar(
-        SnackBar(
-          behavior: SnackBarBehavior.floating,
-          content: Text(message, style: body(14, Colors.white)),
-        ),
-      );
-  }
+  void _notice(String message) => _banner.value = Notice(message);
 
   /// Files chosen with "Share > NearWire" in another Android app.
   Future<void> _takeShared() async {
@@ -126,7 +118,9 @@ class _NearwireAppState extends State<NearwireApp> {
   Widget build(BuildContext context) => MaterialApp(
     title: 'NearWire',
     debugShowCheckedModeBanner: false,
-    scaffoldMessengerKey: _messenger,
+    scrollBehavior: const MaterialScrollBehavior().copyWith(
+      physics: const BouncingScrollPhysics(),
+    ),
     theme: ThemeData(
       fontFamily: 'Figtree',
       colorScheme: ColorScheme.fromSeed(
@@ -144,13 +138,20 @@ class _NearwireAppState extends State<NearwireApp> {
                 systemNavigationBarColor: _palette.sheet,
               ),
       child: Scaffold(
-        body: DropTarget(
-          onDragDone: (drop) =>
-              _model.addPaths([for (final f in drop.files) f.path]),
-          child: ListenableBuilder(
-            listenable: _model,
-            builder: (context, _) => Screen(_model, _palette),
-          ),
+        body: Stack(
+          children: [
+            Positioned.fill(
+              child: DropTarget(
+                onDragDone: (drop) =>
+                    _model.addPaths([for (final f in drop.files) f.path]),
+                child: ListenableBuilder(
+                  listenable: _model,
+                  builder: (context, _) => Screen(_model, _palette),
+                ),
+              ),
+            ),
+            Toast(_banner, dark: _palette.dark),
+          ],
         ),
       ),
     ),

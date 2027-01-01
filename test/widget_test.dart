@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nearwire/model.dart';
+import 'package:nearwire/motion.dart';
 import 'package:nearwire/screen.dart';
 import 'package:nearwire/theme.dart';
 
@@ -62,6 +63,12 @@ void main() {
     );
   }
 
+  /// Long enough for the springs to finish.
+  Future<void> settle(WidgetTester tester) async {
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+  }
+
   void found() => model.handle({
     'type': 'found',
     'devices': [
@@ -86,11 +93,11 @@ void main() {
     await show(tester, const Size(390, 780));
     model.add([const Picked('/tmp/report.pdf', 100)]);
     found();
-    await tester.pump();
+    await settle(tester);
     expect(find.text('Tap who gets it'), findsOneWidget);
 
     await tester.tap(find.text('Studio Mac'));
-    await tester.pump();
+    await settle(tester);
     expect(fake.names.last, 'pair');
     expect(fake.names, isNot(contains('send')));
 
@@ -100,7 +107,7 @@ void main() {
       'peer': 'Studio Mac',
       'code': '042917',
     });
-    await tester.pump();
+    await settle(tester);
     expect(find.text('042 917'), findsOneWidget);
     await tester.tap(find.text('Same code'));
     expect(fake.calls.last.$2, {'id': 1, 'yes': true});
@@ -112,7 +119,7 @@ void main() {
     expect(send['files'], ['/tmp/report.pdf']);
 
     model.handle({'type': 'sent', 'state': 'completed'});
-    await tester.pump();
+    await settle(tester);
     expect(find.text('Studio Mac has it'), findsOneWidget);
   });
 
@@ -120,15 +127,16 @@ void main() {
     await show(tester, const Size(390, 780));
     model.add([const Picked('/tmp/report.pdf', 100)]);
     found();
-    await tester.pump();
+    await settle(tester);
     await tester.tap(find.text('Studio Mac'));
+    await settle(tester);
     model.handle({
       'type': 'code',
       'id': 1,
       'peer': 'Studio Mac',
       'code': '111111',
     });
-    await tester.pump();
+    await settle(tester);
     await tester.tap(find.text('No'));
     expect(fake.calls.last.$2, {'id': 1, 'yes': false});
 
@@ -152,18 +160,18 @@ void main() {
       'count': 1,
       'total': 10,
     });
-    await tester.pump();
+    await settle(tester);
     expect(find.text('Studio Mac has something for you'), findsOneWidget);
     expect(fake.names, isNot(contains('answer')));
 
     await tester.tap(find.text('Accept'));
     expect(fake.calls.last.$2, {'id': 7, 'yes': true});
     model.handle({'type': 'progress', 'done': 5, 'total': 10});
-    await tester.pump();
+    await settle(tester);
     expect(find.text('Coming from Studio Mac'), findsOneWidget);
     expect(find.text('50%'), findsOneWidget);
     model.handle({'type': 'state', 'state': 'completed'});
-    await tester.pump();
+    await settle(tester);
     expect(find.text('It’s here'), findsOneWidget);
   });
 
@@ -184,9 +192,22 @@ void main() {
           {'name': 'Device $i', 'fingerprint': '$i', 'address': '10.0.0.$i:1'},
       ],
     });
-    await tester.pump();
+    await settle(tester);
     model.showReceive(true);
-    await tester.pump();
+    await settle(tester);
     expect(find.text('Ready to receive'), findsOneWidget);
+  });
+
+  testWidgets('the banner appears and leaves by itself', (tester) async {
+    final notice = ValueNotifier<Notice?>(null);
+    await tester.pumpWidget(
+      MaterialApp(home: Stack(children: [Toast(notice, dark: false)])),
+    );
+    notice.value = Notice('Paired with Studio Mac');
+    await settle(tester);
+    expect(find.text('Paired with Studio Mac'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 5));
+    await settle(tester);
+    expect(find.text('Paired with Studio Mac'), findsNothing);
   });
 }

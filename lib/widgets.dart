@@ -4,6 +4,7 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 
 import 'model.dart';
+import 'motion.dart';
 import 'theme.dart';
 
 /// One wire, drawn as an N, joining two devices.
@@ -63,24 +64,24 @@ class Pill extends StatelessWidget {
   final VoidCallback? onTap;
 
   @override
-  Widget build(BuildContext context) => Material(
-    color: palette.circle,
-    shape: const StadiumBorder(),
-    child: InkWell(
-      customBorder: const StadiumBorder(),
-      onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (icon != null) ...[
-              Icon(icon, size: 18, color: palette.onBackground),
-              const SizedBox(width: 8),
-            ],
-            Text(label, style: display(14, palette.onBackground, 700)),
+  Widget build(BuildContext context) => Press(
+    onTap: onTap,
+    child: AnimatedContainer(
+      duration: slow,
+      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+      decoration: ShapeDecoration(
+        color: palette.circle,
+        shape: const StadiumBorder(),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (icon != null) ...[
+            Icon(icon, size: 18, color: palette.onBackground),
+            const SizedBox(width: 8),
           ],
-        ),
+          Text(label, style: display(14, palette.onBackground, 700)),
+        ],
       ),
     ),
   );
@@ -106,32 +107,33 @@ class BigButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final text = quiet ? palette.onSheet : palette.onPrimary;
-    return Opacity(
-      opacity: onTap == null ? 0.4 : 1,
-      child: Material(
-        color: quiet ? palette.soft : palette.primary,
-        shape: const StadiumBorder(),
-        child: InkWell(
-          customBorder: const StadiumBorder(),
-          onTap: onTap,
-          child: SizedBox(
-            height: 56,
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                if (icon != null) ...[
-                  Icon(icon, size: 20, color: text),
-                  const SizedBox(width: 8),
-                ],
-                Flexible(
-                  child: Text(
-                    label,
-                    overflow: TextOverflow.ellipsis,
-                    style: display(16, text, 700),
-                  ),
-                ),
+    return Press(
+      onTap: onTap,
+      scale: 0.96,
+      child: AnimatedOpacity(
+        duration: quick,
+        opacity: onTap == null ? 0.4 : 1,
+        child: Container(
+          height: 56,
+          decoration: ShapeDecoration(
+            color: quiet ? palette.soft : palette.primary,
+            shape: const StadiumBorder(),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              if (icon != null) ...[
+                Icon(icon, size: 20, color: text),
+                const SizedBox(width: 8),
               ],
-            ),
+              Flexible(
+                child: Text(
+                  label,
+                  overflow: TextOverflow.ellipsis,
+                  style: display(16, text, 700),
+                ),
+              ),
+            ],
           ),
         ),
       ),
@@ -163,8 +165,8 @@ class SendReceive extends StatelessWidget {
       children: [
         AnimatedAlign(
           alignment: receive ? Alignment.centerRight : Alignment.centerLeft,
-          duration: const Duration(milliseconds: 220),
-          curve: Curves.easeOutCubic,
+          duration: gentle,
+          curve: spring,
           child: FractionallySizedBox(
             widthFactor: 0.5,
             heightFactor: 1,
@@ -180,17 +182,17 @@ class SendReceive extends StatelessWidget {
           children: [
             for (final side in const [false, true])
               Expanded(
-                child: InkWell(
-                  customBorder: const StadiumBorder(),
+                child: Press(
                   onTap: () => onChanged(side),
                   child: Center(
-                    child: Text(
-                      side ? 'Receive' : 'Send',
+                    child: AnimatedDefaultTextStyle(
+                      duration: quick,
                       style: display(
                         15,
                         side == receive ? palette.onPrimary : palette.onSheet,
                         700,
                       ),
+                      child: Text(side ? 'Receive' : 'Send'),
                     ),
                   ),
                 ),
@@ -233,8 +235,9 @@ class Tile extends StatelessWidget {
     );
     return Tooltip(
       message: '${baseName(item.path)} · tap to remove',
-      child: GestureDetector(
+      child: Press(
         onTap: onRemove,
+        scale: 0.9,
         child: ClipRRect(
           borderRadius: BorderRadius.circular(18),
           child: SizedBox.square(
@@ -279,7 +282,8 @@ class _Circle extends StatelessWidget {
   Widget build(BuildContext context) {
     final lit = node.look == Look.active || node.look == Look.done;
     return AnimatedContainer(
-      duration: const Duration(milliseconds: 300),
+      duration: gentle,
+      curve: smooth,
       width: size,
       height: size,
       decoration: BoxDecoration(
@@ -290,16 +294,25 @@ class _Circle extends StatelessWidget {
                 alpha: node.look == Look.faded ? 0.45 : 1,
               ),
       ),
-      child: Icon(
-        node.look == Look.done
-            ? Icons.check_rounded
-            : _iconFor(kindOf(node.device.name)),
-        size: size * 0.38,
-        color: lit
-            ? Colors.white
-            : palette.onBackground.withValues(
-                alpha: node.look == Look.faded ? 0.45 : 1,
-              ),
+      // The tick springs in when the files have arrived.
+      child: AnimatedSwitcher(
+        duration: slow,
+        transitionBuilder: (child, animation) => ScaleTransition(
+          scale: animation.drive(CurveTween(curve: spring)),
+          child: child,
+        ),
+        child: Icon(
+          node.look == Look.done
+              ? Icons.check_rounded
+              : _iconFor(kindOf(node.device.name)),
+          key: ValueKey(node.look == Look.done),
+          size: size * 0.38,
+          color: lit
+              ? Colors.white
+              : palette.onBackground.withValues(
+                  alpha: node.look == Look.faded ? 0.45 : 1,
+                ),
+        ),
       ),
     );
   }
@@ -335,7 +348,7 @@ class _Wires extends CustomPainter {
         ..strokeWidth = 7
         ..color = wire;
       for (final m in paths[i].computeMetrics()) {
-        final part = looks[i] == Look.done ? m.length : m.length * progress;
+        final part = m.length * progress.clamp(0, 1);
         if (part <= 0) continue;
         canvas.drawPath(
           reverse
@@ -349,6 +362,31 @@ class _Wires extends CustomPainter {
 
   @override
   bool shouldRepaint(_Wires old) => true;
+}
+
+/// Wires whose blue part glides between progress reports.
+class _WireLayer extends StatelessWidget {
+  const _WireLayer(
+    this.paths,
+    this.looks,
+    this.palette,
+    this.progress,
+    this.reverse,
+  );
+  final List<Path> paths;
+  final List<Look> looks;
+  final Palette palette;
+  final double progress;
+  final bool reverse;
+
+  @override
+  Widget build(BuildContext context) => TweenAnimationBuilder<double>(
+    tween: Tween(begin: 0, end: progress),
+    duration: gentle,
+    curve: smooth,
+    builder: (_, value, _) =>
+        CustomPaint(painter: _Wires(paths, looks, palette, value, reverse)),
+  );
 }
 
 /// Phone layout: circles in an arc, wires joining at the bottom.
@@ -412,14 +450,12 @@ class Fan extends StatelessWidget {
           child: Stack(
             children: [
               Positioned.fill(
-                child: CustomPaint(
-                  painter: _Wires(
-                    paths,
-                    [for (final n in nodes) n.look],
-                    palette,
-                    progress,
-                    sending,
-                  ),
+                child: _WireLayer(
+                  paths,
+                  [for (final n in nodes) n.look],
+                  palette,
+                  progress,
+                  sending,
                 ),
               ),
               for (var i = 0; i < nodes.length; i++)
@@ -427,11 +463,10 @@ class Fan extends StatelessWidget {
                   left: left + slot * i,
                   top: tops[i],
                   width: slot,
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
+                  child: Press(
                     onTap: () => onTap(nodes[i].device),
                     onLongPress: () => onLongPress(nodes[i].device),
-                    onSecondaryTap: () => onLongPress(nodes[i].device),
+                    scale: 0.92,
                     child: Column(
                       children: [
                         SizedBox(
@@ -507,14 +542,12 @@ class Branches extends StatelessWidget {
           child: Stack(
             children: [
               Positioned.fill(
-                child: CustomPaint(
-                  painter: _Wires(
-                    paths,
-                    [for (final n in nodes) n.look],
-                    palette,
-                    progress,
-                    sending,
-                  ),
+                child: _WireLayer(
+                  paths,
+                  [for (final n in nodes) n.look],
+                  palette,
+                  progress,
+                  sending,
                 ),
               ),
               for (var i = 0; i < nodes.length; i++)
@@ -523,48 +556,40 @@ class Branches extends StatelessWidget {
                   right: 0,
                   top: top + row * i,
                   height: row,
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
+                  child: Press(
                     onTap: () => onTap(nodes[i].device),
                     onLongPress: () => onLongPress(nodes[i].device),
-                    onSecondaryTap: () => onLongPress(nodes[i].device),
-                    child: MouseRegion(
-                      cursor: SystemMouseCursors.click,
-                      child: Row(
-                        children: [
-                          _Circle(nodes[i], palette, circle),
-                          const SizedBox(width: 20),
-                          Expanded(
-                            child: Opacity(
-                              opacity: nodes[i].look == Look.faded ? 0.45 : 1,
-                              child: Column(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    nodes[i].device.name,
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: display(
-                                      18,
-                                      palette.onBackground,
-                                      700,
-                                    ),
-                                  ),
-                                  Text(
-                                    nodes[i].device.address == null
-                                        ? 'Not nearby'
-                                        : nodes[i].device.paired
-                                        ? 'Paired'
-                                        : 'New',
-                                    style: body(14, palette.onBackground),
-                                  ),
-                                ],
-                              ),
+                    scale: 0.92,
+                    child: Row(
+                      children: [
+                        _Circle(nodes[i], palette, circle),
+                        const SizedBox(width: 20),
+                        Expanded(
+                          child: Opacity(
+                            opacity: nodes[i].look == Look.faded ? 0.45 : 1,
+                            child: Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  nodes[i].device.name,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: display(18, palette.onBackground, 700),
+                                ),
+                                Text(
+                                  nodes[i].device.address == null
+                                      ? 'Not nearby'
+                                      : nodes[i].device.paired
+                                      ? 'Paired'
+                                      : 'New',
+                                  style: body(14, palette.onBackground),
+                                ),
+                              ],
                             ),
                           ),
-                        ],
-                      ),
+                        ),
+                      ],
                     ),
                   ),
                 ),

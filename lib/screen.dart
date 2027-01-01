@@ -2,11 +2,13 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/cupertino.dart' show CupertinoPageRoute;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
 import 'model.dart';
+import 'motion.dart';
 import 'scan.dart';
 import 'theme.dart';
 import 'widgets.dart';
@@ -109,7 +111,7 @@ class _ScreenState extends State<Screen> {
   Future<void> _scan() async {
     final text = await Navigator.of(
       context,
-    ).push<String>(MaterialPageRoute(builder: (_) => const Scanner()));
+    ).push<String>(CupertinoPageRoute(builder: (_) => const Scanner()));
     await _useTheirCode(text);
   }
 
@@ -407,11 +409,16 @@ class _ScreenState extends State<Screen> {
         const SizedBox(height: 10),
         ClipRRect(
           borderRadius: BorderRadius.circular(8),
-          child: LinearProgressIndicator(
-            value: t.started ? t.fraction : null,
-            minHeight: 8,
-            color: palette.dark ? evening : wire,
-            backgroundColor: palette.soft,
+          child: TweenAnimationBuilder<double>(
+            tween: Tween(begin: 0, end: t.fraction),
+            duration: gentle,
+            curve: smooth,
+            builder: (_, value, _) => LinearProgressIndicator(
+              value: t.started ? value : null,
+              minHeight: 8,
+              color: palette.dark ? evening : wire,
+              backgroundColor: palette.soft,
+            ),
           ),
         ),
         const SizedBox(height: 24),
@@ -596,16 +603,17 @@ class _ScreenState extends State<Screen> {
                   Tile(item, palette, onRemove: () => model.remove(item)),
                   const SizedBox(width: 10),
                 ],
-                Material(
-                  color: palette.soft,
-                  borderRadius: BorderRadius.circular(18),
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(18),
-                    onTap: _pickFiles,
-                    child: SizedBox.square(
-                      dimension: 68,
-                      child: Icon(Icons.add, color: palette.onSheet),
+                Press(
+                  onTap: _pickFiles,
+                  scale: 0.9,
+                  child: Container(
+                    width: 68,
+                    height: 68,
+                    decoration: BoxDecoration(
+                      color: palette.soft,
+                      borderRadius: BorderRadius.circular(18),
                     ),
+                    child: Icon(Icons.add, color: palette.onSheet),
                   ),
                 ),
               ],
@@ -641,6 +649,55 @@ class _ScreenState extends State<Screen> {
     if (_codeOpen) return _code();
     return model.receiveMode ? _received() : _ready();
   }
+
+  /// Changes only when the card shows something else, not as it updates.
+  String get _state {
+    final q = model.question;
+    if (q != null) return 'question ${q.id}';
+    final t = model.transfer;
+    if (t != null) return t.finished ? 'finished' : 'moving';
+    if (model.reaching) return 'reaching';
+    if (_codeOpen) return 'code';
+    if (model.receiveMode) return 'receive';
+    return model.picked.isEmpty ? 'empty' : 'ready';
+  }
+
+  Widget _animatedCard() => AnimatedSize(
+    duration: gentle,
+    curve: smooth,
+    alignment: Alignment.topCenter,
+    child: Swap(
+      child: KeyedSubtree(key: ValueKey(_state), child: _card()),
+    ),
+  );
+
+  Widget _animatedStage(bool wide) {
+    final qr = _codeOpen && model.transfer == null && model.question == null;
+    final who = [for (final n in _nodes) n.device.fingerprint].join(',');
+    return Swap(
+      fill: true,
+      rise: 0.03,
+      child: KeyedSubtree(
+        key: ValueKey(qr ? 'qr' : 'devices $who'),
+        child: _stage(wide),
+      ),
+    );
+  }
+
+  Widget _animatedHeadline(double points) => SizedBox(
+    width: double.infinity,
+    child: Swap(
+      rise: 0.18,
+      alignment: Alignment.topLeft,
+      child: Text(
+        _headline,
+        key: ValueKey(_headline),
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+        style: display(points, palette.onBackground),
+      ),
+    ),
+  );
 
   Widget _header() => Row(
     children: [
@@ -697,19 +754,14 @@ class _ScreenState extends State<Screen> {
             children: [
               _header(),
               const SizedBox(height: 22),
-              Text(
-                _headline,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: display(34, palette.onBackground),
-              ),
+              _animatedHeadline(34),
             ],
           ),
         ),
         Expanded(
           child: Padding(
             padding: const EdgeInsets.only(top: 12),
-            child: _stage(false),
+            child: _animatedStage(false),
           ),
         ),
         Container(
@@ -720,7 +772,7 @@ class _ScreenState extends State<Screen> {
           ),
           child: SingleChildScrollView(
             padding: EdgeInsets.fromLTRB(22, 24, 22, 20 + inset.bottom),
-            child: _card(),
+            child: _animatedCard(),
           ),
         ),
       ],
@@ -734,12 +786,7 @@ class _ScreenState extends State<Screen> {
       children: [
         _header(),
         const SizedBox(height: 24),
-        Text(
-          _headline,
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-          style: display(box.maxWidth >= 1000 ? 56 : 42, palette.onBackground),
-        ),
+        _animatedHeadline(box.maxWidth >= 1000 ? 56 : 42),
         const SizedBox(height: 16),
         Expanded(
           child: Row(
@@ -754,12 +801,12 @@ class _ScreenState extends State<Screen> {
                     ),
                     child: SingleChildScrollView(
                       padding: const EdgeInsets.all(24),
-                      child: _card(),
+                      child: _animatedCard(),
                     ),
                   ),
                 ),
               ),
-              Expanded(child: _stage(true)),
+              Expanded(child: _animatedStage(true)),
             ],
           ),
         ),
