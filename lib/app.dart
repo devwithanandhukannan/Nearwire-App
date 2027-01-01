@@ -22,7 +22,8 @@ abstract class Services {
   /// What this device is, before the user says otherwise.
   DeviceKind get kind;
 
-  Future<List<String>> pickFiles();
+  Future<List<String>> pickFiles(void Function(bool) loading);
+  Future<void> clearCopies();
 
   /// Desktop only: any folder.
   Future<String?> pickFolder();
@@ -508,8 +509,26 @@ class App extends ChangeNotifier {
     model.setFolder(path);
   }
 
-  Future<void> addFiles() =>
-      _pick(() async => _add(await services.pickFiles()));
+  /// True while the system is still copying the picked files in.
+  bool preparing = false;
+
+  Future<void> addFiles() => _pick(() async {
+    // Copies from earlier picks are no longer needed.
+    if (model.picked.isEmpty && model.jobs.isEmpty) {
+      await services.clearCopies();
+    }
+    try {
+      await _add(
+        await services.pickFiles((loading) {
+          preparing = loading;
+          _changed();
+        }),
+      );
+    } finally {
+      preparing = false;
+      _changed();
+    }
+  });
 
   Future<void> addFolder() => _pick(() async {
     final path = await services.pickFolder();

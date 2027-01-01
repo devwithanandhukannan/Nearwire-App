@@ -55,11 +55,13 @@ class FakeServices extends Services {
   List<Entry> files = [];
 
   @override
-  Future<List<String>> pickFiles() async {
+  Future<List<String>> pickFiles(void Function(bool) loading) async {
     if (pickerBroken) throw const FileSystemException('no picker');
     return picks;
   }
 
+  @override
+  Future<void> clearCopies() async {}
   @override
   Future<String?> pickFolder() async => null;
   @override

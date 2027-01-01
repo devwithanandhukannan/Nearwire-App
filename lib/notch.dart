@@ -40,6 +40,7 @@ class Notch extends StatelessWidget {
         ValueKey('note ${note.title} ${note.text}'),
         _Says(app, note.title, note.text, bad: note.bad),
       ),
+      _ when app.preparing => (const ValueKey('preparing'), const _Busy()),
       _ when job != null => (
         ValueKey('job ${job.serial} ${app.expanded}'),
         app.expanded ? _Full(app, job) : _Roll(app, job),
@@ -87,6 +88,31 @@ class Notch extends StatelessWidget {
       ),
     );
   }
+}
+
+class _Busy extends StatelessWidget {
+  const _Busy();
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.all(20),
+    child: Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        const SizedBox.square(
+          dimension: 18,
+          child: CircularProgressIndicator(strokeWidth: 2.5, color: blue),
+        ),
+        const SizedBox(width: 12),
+        Flexible(
+          child: Text(
+            'Getting your files ready',
+            style: type(14, Colors.white, 600),
+          ),
+        ),
+      ],
+    ),
+  );
 }
 
 class _Measure extends SingleChildRenderObjectWidget {

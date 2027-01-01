@@ -3,6 +3,7 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 class Palette {
   const Palette._({
@@ -108,6 +109,25 @@ const gentle = Duration(milliseconds: 420);
 const slow = Duration(milliseconds: 550);
 
 /// Whether the system asks for no movement.
+/// The system's bars: see-through, with icons that can be read on what is
+/// behind them. [underNotch] is for when the black notch is at the top.
+SystemUiOverlayStyle chrome(bool dark, {bool underNotch = false}) {
+  final top = dark || underNotch ? Brightness.light : Brightness.dark;
+  return SystemUiOverlayStyle(
+    statusBarColor: const Color(0x00000000),
+    statusBarIconBrightness: top,
+    statusBarBrightness: dark || underNotch
+        ? Brightness.dark
+        : Brightness.light,
+    systemNavigationBarColor: const Color(0x00000000),
+    systemNavigationBarDividerColor: const Color(0x00000000),
+    systemNavigationBarContrastEnforced: false,
+    systemNavigationBarIconBrightness: dark
+        ? Brightness.light
+        : Brightness.dark,
+  );
+}
+
 bool calm(BuildContext context) => MediaQuery.disableAnimationsOf(context);
 
 Duration motion(BuildContext context, Duration d) =>

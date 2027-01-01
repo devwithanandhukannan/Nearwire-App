@@ -17,6 +17,7 @@ import 'theme.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
   final home = (await getApplicationSupportDirectory()).path;
   final system = System();
   await system.start();
@@ -142,17 +143,21 @@ class Root extends StatelessWidget {
   final App app;
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    resizeToAvoidBottomInset: false,
-    body: DropTarget(
-      onDragDone: (drop) => app.addPaths([for (final f in drop.files) f.path]),
-      child: ListenableBuilder(
-        listenable: app,
-        builder: (context, _) => AnimatedSwitcher(
-          duration: motion(context, slow),
-          child: app.settings.setupDone
-              ? Shell(app, key: const ValueKey('shell'))
-              : SetupPage(app, key: const ValueKey('setup')),
+  Widget build(BuildContext context) => AnnotatedRegion(
+    value: chrome(Palette.of(context).dark),
+    child: Scaffold(
+      resizeToAvoidBottomInset: false,
+      body: DropTarget(
+        onDragDone: (drop) =>
+            app.addPaths([for (final f in drop.files) f.path]),
+        child: ListenableBuilder(
+          listenable: app,
+          builder: (context, _) => AnimatedSwitcher(
+            duration: motion(context, slow),
+            child: app.settings.setupDone
+                ? Shell(app, key: const ValueKey('shell'))
+                : SetupPage(app, key: const ValueKey('setup')),
+          ),
         ),
       ),
     ),

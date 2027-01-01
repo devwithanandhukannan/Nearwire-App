@@ -7,6 +7,7 @@ import 'dart:typed_data';
 import 'dart:ui' show PlatformDispatcher;
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:path_provider/path_provider.dart';
@@ -174,9 +175,22 @@ class System extends Services {
   }
 
   @override
-  Future<List<String>> pickFiles() async {
-    final files = await FilePicker.pickFiles();
+  Future<List<String>> pickFiles(void Function(bool) loading) async {
+    final files = await FilePicker.pickFiles(
+      onFileLoading: (status) => loading(status == FilePickerStatus.picking),
+    );
     return [for (final f in files) ?f.path];
+  }
+
+  /// Deletes the copies that phones make of picked files.
+  @override
+  Future<void> clearCopies() async {
+    if (desktop) return;
+    try {
+      await FilePicker.clearTemporaryFiles();
+    } on Exception catch (e) {
+      debugPrint('could not clear copies: $e');
+    }
   }
 
   @override

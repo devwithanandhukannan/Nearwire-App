@@ -85,6 +85,17 @@ class _ShellState extends State<Shell> {
     // Pages slide in from the side of the tab that was tapped.
     final from = app.page.index.compareTo(app.previousPage.index) * .08;
     final bottom = padding.bottom > 20 ? padding.bottom : 20.0;
+    return ValueListenableBuilder(
+      valueListenable: _notch,
+      builder: (context, notch, child) => AnnotatedRegion(
+        value: chrome(p.dark, underNotch: notch > 0),
+        child: child!,
+      ),
+      child: _scope(page, from, bottom, p),
+    );
+  }
+
+  Widget _scope(Widget page, double from, double bottom, Palette p) {
     return PopScope(
       canPop: app.page == Section.home,
       onPopInvokedWithResult: (didPop, _) {
