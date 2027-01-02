@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -269,6 +270,21 @@ void main() {
     services.pickerBroken = true;
     await app.addFiles();
     expect(app.note?.title, contains('chooser'));
+    app.dispose();
+  });
+
+  test('a second tap on + does not disturb the files being copied', () async {
+    final (app, _, services) = fakeApp();
+    services.pickGate = Completer<void>();
+    final first = app.addFiles();
+    await pumpEventQueue();
+    await app.addFiles();
+    expect(services.picksOpened, 1);
+    expect(services.cleared, 1);
+    services.pickGate!.complete();
+    await first;
+    await app.addFiles();
+    expect(services.picksOpened, 2, reason: 'free again afterwards');
     app.dispose();
   });
 

@@ -555,8 +555,20 @@ class App extends ChangeNotifier {
     go(Section.home);
   }
 
+  bool _picking = false;
+
+  /// One picker at a time: a second one would fail, and would first delete the
+  /// copies the first is still making.
+  ///
   /// A picker that will not open must say so, or the button just looks dead.
   Future<void> _pick(Future<void> Function() pick) async {
+    if (_picking) {
+      if (preparing) {
+        say('Still getting your files ready', 'Add more in a moment.');
+      }
+      return;
+    }
+    _picking = true;
     try {
       await pick();
     } on Exception catch (e) {
@@ -567,6 +579,8 @@ class App extends ChangeNotifier {
             ? 'Drag files onto the window instead.'
             : 'Try sharing to NearWire from another app.',
       );
+    } finally {
+      _picking = false;
     }
   }
 

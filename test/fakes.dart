@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:nearwire/app.dart';
@@ -48,6 +49,9 @@ class FakeServices extends Services {
 
   List<String> picks = [];
   bool pickerBroken = false;
+  Completer<void>? pickGate;
+  int picksOpened = 0;
+  int cleared = 0;
   bool notificationsAllowed = true;
   final List<String> alerts = [];
   final List<String> opened = [];
@@ -57,11 +61,13 @@ class FakeServices extends Services {
   @override
   Future<List<String>> pickFiles(void Function(bool) loading) async {
     if (pickerBroken) throw const FileSystemException('no picker');
+    picksOpened++;
+    await pickGate?.future;
     return picks;
   }
 
   @override
-  Future<void> clearCopies() async {}
+  Future<void> clearCopies() async => cleared++;
   @override
   Future<String?> pickFolder() async => null;
   @override
