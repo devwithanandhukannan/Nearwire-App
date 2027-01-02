@@ -215,9 +215,27 @@ Future<String> trash(Entry entry, String root) async {
   return target;
 }
 
-Future<void> restore(Entry entry, String trashed) async {
+/// Puts [entry] back, and returns where it is now.
+Future<String> restore(Entry entry, String trashed) async {
+  await Directory(entry.parent).create(recursive: true);
   final target = await freeName(entry.parent, entry.name);
   await (entry.folder ? Directory(trashed) : File(trashed)).rename(target);
+  return target;
+}
+
+/// Removes the folders that held [gone] and are now empty, up to [root].
+Future<void> dropEmpty(List<Entry> gone, String root) async {
+  for (var folder in {for (final e in gone) e.parent}) {
+    while (folder.startsWith('$root${Platform.pathSeparator}')) {
+      try {
+        // Not recursive, so a folder with anything in it stays.
+        await Directory(folder).delete();
+      } on FileSystemException {
+        break;
+      }
+      folder = Entry(folder, 0, DateTime(0)).parent;
+    }
+  }
 }
 
 /// Really deletes everything set aside.

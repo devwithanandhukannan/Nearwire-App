@@ -294,6 +294,45 @@ Future<void> pickSaveFolder(BuildContext context, App app) => sheet<void>(
   ),
 );
 
+/// Asks before something is deleted.
+Future<bool> askDelete(BuildContext context, String title, String text) async =>
+    await sheet<bool>(
+      context,
+      (context) => Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          sheetTitle(context, title),
+          const SizedBox(height: 6),
+          Text(text, style: type(13, Palette.of(context).sub)),
+          const SizedBox(height: 18),
+          Row(
+            children: [
+              Expanded(
+                child: Btn(
+                  'Keep',
+                  tone: Tone.quiet,
+                  grow: true,
+                  onTap: () => Navigator.pop(context, false),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Btn(
+                  'Delete',
+                  tone: Tone.red,
+                  glyph: Glyph.trash,
+                  grow: true,
+                  onTap: () => Navigator.pop(context, true),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    ) ??
+    false;
+
 /// Asks for a name. Null if the user backs out.
 Future<String?> askName(
   BuildContext context,

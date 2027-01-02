@@ -68,12 +68,106 @@ class _FilesPageState extends State<FilesPage> {
     await _try(() => createFolder(parent, name));
   }
 
-  Future<void> _delete(Entry e) async {
-    final root = app.root;
-    String? where;
-    await _try(() async => where = await trash(e, root));
-    if (where == null) return;
-    widget.onDeleted(e.name, () => _try(() => restore(e, where!)));
+  /// The files picked for deleting, by path. Null when not picking.
+  Set<String>? _chosen;
+
+  void _choose(Entry e) => setState(() {
+    final chosen = _chosen ??= {};
+    if (!chosen.remove(e.path)) chosen.add(e.path);
+  });
+
+  Future<void> _delete(List<Entry> entries) async {
+    final (gone, undo) = await app.delete(entries);
+    if (!mounted) return;
+    setState(() => _chosen = null);
+    if (gone == 0) return;
+    widget.onDeleted(gone == 1 ? entries.first.name : count(gone), undo);
+  }
+
+  Future<void> _deleteChosen() async {
+    final entries = [
+      for (final e in app.files)
+        if (_chosen?.contains(e.path) ?? false) e,
+    ];
+    final bytes = entries.fold(0, (sum, e) => sum + e.bytes);
+    final yes = await askDelete(
+      context,
+      'Delete ${count(entries.length, 'file')}?',
+      'This frees ${size(bytes)} on this device.',
+    );
+    if (yes) await _delete(entries);
+  }
+
+  Future<void> _clearReceived() async {
+    final entries = app.received;
+    final bytes = entries.fold(0, (sum, e) => sum + e.bytes);
+    final yes = await askDelete(
+      context,
+      'Delete all received files?',
+      '${count(entries.length, 'file')}, ${size(bytes)}. Only files that came '
+          'through NearWire, in ${app.folderName(app.root)}. Your other files '
+          'there stay.',
+    );
+    if (yes) await _delete(entries);
+  }
+
+  Future<void> _deleteMenu() async {
+    final received = app.received;
+    final bytes = received.fold(0, (sum, e) => sum + e.bytes);
+    final all = await sheet<bool>(context, (context) {
+      final p = Palette.of(context);
+      Widget row(Glyph glyph, String title, String text, bool? value) => Press(
+        onTap: value == null ? null : () => Navigator.pop(context, value),
+        radius: 14,
+        scale: .98,
+        child: Opacity(
+          opacity: value == null ? .4 : 1,
+          child: Container(
+            constraints: const BoxConstraints(minHeight: 60),
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: Row(
+              children: [
+                Ic(glyph, size: 22, color: value == true ? p.redText : p.ink),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(title, style: type(14, p.ink, 600)),
+                      Text(text, style: type(12, p.sub)),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          sheetTitle(context, 'Delete files'),
+          const SizedBox(height: 10),
+          row(Glyph.tick, 'Choose files', 'Pick which ones go', false),
+          row(
+            Glyph.trash,
+            'Clear all received files',
+            received.isEmpty
+                ? 'Nothing received here'
+                : '${count(received.length, 'file')}, ${size(bytes)}',
+            received.isEmpty ? null : true,
+          ),
+        ],
+      );
+    });
+    if (!mounted || all == null) return;
+    if (all) {
+      await _clearReceived();
+    } else {
+      setState(() => _chosen = {});
+    }
   }
 
   Future<void> _rename(Entry e) async {
@@ -172,7 +266,7 @@ class _FilesPageState extends State<FilesPage> {
         unawaited(action());
       }
 
-      Widget buttons(List<Btn> all) => Padding(
+      Widget buttons(List<Widget> all) => Padding(
         padding: const EdgeInsets.only(top: 10),
         child: Row(
           children: [
@@ -214,34 +308,44 @@ class _FilesPageState extends State<FilesPage> {
           prop('Added', '${day(e.modified)}, ${time(e.modified)}'),
           const SizedBox(height: 10),
           buttons([
-            Btn(
-              'Move',
-              tone: Tone.quiet,
-              grow: true,
-              onTap: () => then(() => _move(e)),
+            Center(
+              child: Round(
+                Glyph.up,
+                label: 'Send',
+                color: p.fill,
+                onTap: () => then(() => app.addPaths([e.path])),
+              ),
             ),
-            Btn(
-              'Rename',
-              tone: Tone.quiet,
-              grow: true,
-              onTap: () => then(() => _rename(e)),
+            Center(
+              child: Round(
+                Glyph.moveTo,
+                label: 'Move',
+                color: p.fill,
+                onTap: () => then(() => _move(e)),
+              ),
             ),
-            Btn(
-              'Delete',
-              tone: Tone.red,
-              grow: true,
-              onTap: () => then(() => _delete(e)),
+            Center(
+              child: Round(
+                Glyph.pencil,
+                label: 'Rename',
+                color: p.fill,
+                onTap: () => then(() => _rename(e)),
+              ),
+            ),
+            Center(
+              child: Round(
+                Glyph.trash,
+                label: 'Delete',
+                color: p.fill,
+                ink: p.redText,
+                onTap: () => then(() => _delete([e])),
+              ),
             ),
           ]),
           buttons([
             Btn(
-              'Send',
-              tone: Tone.quiet,
-              grow: true,
-              onTap: () => then(() => app.addPaths([e.path])),
-            ),
-            Btn(
               'Open',
+              glyph: Glyph.out,
               grow: true,
               onTap: () => then(() => app.openFile(e.path)),
             ),
@@ -260,21 +364,26 @@ class _FilesPageState extends State<FilesPage> {
         children: [
           sheetTitle(context, folder.name),
           const SizedBox(height: 16),
-          for (final (label, value, tone) in const [
-            ('Rename', 'rename', Tone.quiet),
-            ('Move', 'move', Tone.quiet),
-            ('Send', 'send', Tone.quiet),
-            ('Delete', 'delete', Tone.red),
-            ('Close', '', Tone.main),
-          ]) ...[
-            Btn(
-              label,
-              tone: tone,
-              grow: true,
-              onTap: () => Navigator.pop(context, value),
-            ),
-            const SizedBox(height: 10),
-          ],
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceAround,
+            children: [
+              for (final (glyph, label, value) in const [
+                (Glyph.up, 'Send', 'send'),
+                (Glyph.moveTo, 'Move', 'move'),
+                (Glyph.pencil, 'Rename', 'rename'),
+                (Glyph.trash, 'Delete', 'delete'),
+              ])
+                Round(
+                  glyph,
+                  label: label,
+                  color: Palette.of(context).fill,
+                  ink: glyph == Glyph.trash
+                      ? Palette.of(context).redText
+                      : null,
+                  onTap: () => Navigator.pop(context, value),
+                ),
+            ],
+          ),
         ],
       ),
     );
@@ -287,7 +396,7 @@ class _FilesPageState extends State<FilesPage> {
         await app.addPaths([folder.path]);
       case 'delete':
         app.folder = null;
-        await _delete(folder);
+        await _delete([folder]);
         app.update();
     }
   }
@@ -329,7 +438,8 @@ class _FilesPageState extends State<FilesPage> {
     // The top shows recent files from everywhere; a folder shows what is in it.
     final list = open != null && !filters.active
         ? found.where((e) => e.parent == open.path).toList()
-        : found.take(filters.active ? 300 : 24).toList();
+        : found.take(filters.active || _chosen != null ? 300 : 24).toList();
+    final chosen = _chosen;
     final folders = filters.active
         ? const <Entry>[]
         : foldersIn(app.files, here);
@@ -411,11 +521,56 @@ class _FilesPageState extends State<FilesPage> {
                     ],
                   ),
                 ),
-          trailing: Btn(
-            'New folder',
-            tone: Tone.quiet,
-            glyph: Glyph.plus,
-            onTap: () => _newFolder(here),
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final (i, b) in [
+                if (chosen != null) ...[
+                  Text(
+                    '${chosen.length} chosen',
+                    style: figures(type(14, p.sub, 600)),
+                  ),
+                  Round(
+                    Glyph.tick,
+                    label: 'Choose all',
+                    onTap: () => setState(
+                      () => chosen.length == list.length
+                          ? chosen.clear()
+                          : chosen.addAll(list.map((e) => e.path)),
+                    ),
+                  ),
+                  Round(
+                    Glyph.trash,
+                    label: 'Delete chosen files',
+                    ink: p.redText,
+                    onTap: chosen.isEmpty ? null : _deleteChosen,
+                  ),
+                  Round(
+                    Glyph.close,
+                    label: 'Stop choosing',
+                    onTap: () => setState(() => _chosen = null),
+                  ),
+                ] else ...[
+                  Round(
+                    Glyph.newFolder,
+                    label: 'New folder',
+                    onTap: () => _newFolder(here),
+                  ),
+                  if (open != null)
+                    Round(
+                      Glyph.pencil,
+                      label: 'Edit folder',
+                      onTap: () => _editFolder(open),
+                    ),
+                  if (app.files.any((e) => !e.folder))
+                    Round(
+                      Glyph.trash,
+                      label: 'Delete files',
+                      onTap: _deleteMenu,
+                    ),
+                ],
+              ].indexed) ...[if (i > 0) const SizedBox(width: 8), b],
+            ],
           ),
         ),
         const SizedBox(height: 12),
@@ -478,24 +633,15 @@ class _FilesPageState extends State<FilesPage> {
           const SizedBox(height: 26),
         ],
         if (list.isNotEmpty) ...[
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text(
-                filters.active
-                    ? count(list.length, 'result')
-                    : open != null
-                    ? count(list.length)
-                    : 'Recent',
-                style: type(15, p.ink, 700, 0),
-              ),
-              if (open != null)
-                Btn(
-                  'Edit folder',
-                  tone: Tone.quiet,
-                  onTap: () => _editFolder(open),
-                ),
-            ],
+          Text(
+            filters.active
+                ? count(list.length, 'result')
+                : open != null
+                ? count(list.length)
+                : chosen != null
+                ? 'All files'
+                : 'Recent',
+            style: type(15, p.ink, 700, 0),
           ),
           const SizedBox(height: 8),
           LayoutBuilder(
@@ -509,7 +655,14 @@ class _FilesPageState extends State<FilesPage> {
                 runSpacing: 10,
                 children: [
                   for (final f in list)
-                    _File(app, f, width: width, onTap: () => _details(f)),
+                    _File(
+                      app,
+                      f,
+                      width: width,
+                      chosen: chosen?.contains(f.path),
+                      onTap: () => chosen == null ? _details(f) : _choose(f),
+                      onLongPress: () => _choose(f),
+                    ),
                 ],
               );
             },
@@ -533,13 +686,6 @@ class _FilesPageState extends State<FilesPage> {
             open == null
                 ? 'Files you receive show up here.'
                 : 'Move files here, or save received files here.',
-            action: open == null
-                ? null
-                : Btn(
-                    'Edit folder',
-                    tone: Tone.quiet,
-                    onTap: () => _editFolder(open),
-                  ),
           ),
       ],
     );
@@ -700,11 +846,21 @@ class _FolderState extends State<_Folder> {
 }
 
 class _File extends StatelessWidget {
-  const _File(this.app, this.file, {required this.width, required this.onTap});
+  const _File(
+    this.app,
+    this.file, {
+    required this.width,
+    required this.chosen,
+    required this.onTap,
+    required this.onLongPress,
+  });
   final App app;
   final Entry file;
   final double width;
-  final VoidCallback onTap;
+
+  /// Whether it is picked for deleting. Null when not picking.
+  final bool? chosen;
+  final VoidCallback onTap, onLongPress;
 
   @override
   Widget build(BuildContext context) {
@@ -716,7 +872,9 @@ class _File extends StatelessWidget {
         label:
             '${fresh ? 'New, ' : ''}${file.name}, ${size(file.bytes)}, ${day(file.modified)}',
         radius: 20,
+        selected: chosen,
         onTap: onTap,
+        onLongPress: onLongPress,
         child: Padding(
           padding: const EdgeInsets.fromLTRB(6, 12, 6, 8),
           child: Column(
@@ -725,7 +883,32 @@ class _File extends StatelessWidget {
                 clipBehavior: Clip.none,
                 children: [
                   FileIcon(file.name, width: 52),
-                  if (fresh)
+                  if (chosen != null)
+                    Positioned(
+                      right: -8,
+                      top: -8,
+                      child: Container(
+                        width: 24,
+                        height: 24,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: chosen! ? p.link : p.card,
+                          border: Border.all(
+                            color: chosen! ? p.link : p.sub,
+                            width: 1.5,
+                          ),
+                        ),
+                        child: chosen!
+                            ? const Ic(
+                                Glyph.tick,
+                                size: 14,
+                                color: Colors.white,
+                              )
+                            : null,
+                      ),
+                    )
+                  else if (fresh)
                     const Positioned(right: -5, top: -3, child: Dot(size: 12)),
                 ],
               ),
@@ -744,7 +927,7 @@ class _File extends StatelessWidget {
         ),
       ),
     );
-    if (!app.services.desktop) return tile;
+    if (!app.services.desktop || chosen != null) return tile;
     // With a mouse, drag a file onto a folder.
     return Draggable<Entry>(
       data: file,

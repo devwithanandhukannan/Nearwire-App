@@ -167,7 +167,7 @@ class Record {
     'ok': ok,
     'seconds': seconds,
     'average': average,
-    'peak': peak,
+    'best': peak,
     'picture': picture,
   };
 
@@ -186,7 +186,8 @@ class Record {
       ok: j['ok'] as bool,
       seconds: (j['seconds'] as num).toDouble(),
       average: (j['average'] as num).toDouble(),
-      peak: (j['peak'] as num).toDouble(),
+      // Earlier builds kept a 'peak' that was up to four times too high.
+      peak: (j['best'] as num? ?? 0).toDouble(),
       picture: j['picture'] as int?,
     );
   }

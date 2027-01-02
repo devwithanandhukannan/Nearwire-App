@@ -650,10 +650,9 @@ class _Speed extends StatelessWidget {
     final down = live
         .where((j) => !j.sending)
         .fold(0.0, (a, j) => a + j.meter.now);
-    final done = model.history.where((r) => r.ok);
-    final peak = model.jobs.isNotEmpty
-        ? model.jobs.fold(0.0, (a, j) => max(a, j.meter.peak))
-        : done.fold(0.0, (a, r) => max(a, r.peak > 0 ? r.peak : r.average));
+    final peak = live.isEmpty
+        ? model.fastest
+        : live.fold(0.0, (a, j) => max(a, j.meter.peak));
     final soft = type(12, Colors.white.withValues(alpha: .78));
     Widget pair(String label, double v) => Text.rich(
       TextSpan(

@@ -26,6 +26,7 @@ class FakeEngine {
       'space' => {'free': free, 'total': total},
       'peers' => {'peers': peers},
       'send' => {'job': ++_job},
+      'hold' => {'path': 'held:${args['fd']}/${args['name']}', 'bytes': 500},
       _ => <String, dynamic>{},
     };
   }
@@ -55,7 +56,7 @@ class FakeServices extends Services {
   bool notificationsAllowed = true;
   final List<String> alerts = [];
   final List<String> opened = [];
-  int buzzes = 0, chimes = 0;
+  int buzzes = 0, chimes = 0, forward = 0;
   List<Entry> files = [];
 
   @override
@@ -85,6 +86,8 @@ class FakeServices extends Services {
     String body, {
     required bool vibrate,
   }) async => alerts.add(title);
+  @override
+  Future<void> comeForward() async => forward++;
   @override
   Future<void> vibrate() async => buzzes++;
   @override

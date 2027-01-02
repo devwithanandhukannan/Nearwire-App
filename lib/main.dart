@@ -66,8 +66,10 @@ class _NearwireAppState extends State<NearwireApp> {
   /// Files chosen with "Share > NearWire" in another Android app.
   Future<void> _takeShared() async {
     if (!Platform.isAndroid) return;
-    final paths = await device.invokeListMethod<String>('shared');
-    if (paths != null && paths.isNotEmpty) await app.addPaths(paths);
+    final items = await device.invokeListMethod<Map>('shared');
+    final services = app.services;
+    if (services is! System || items == null || items.isEmpty) return;
+    await app.addPaths(await services.readable(items, app.setPreparing));
   }
 
   Future<void> _start() async {

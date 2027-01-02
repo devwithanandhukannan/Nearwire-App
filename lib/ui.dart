@@ -216,12 +216,15 @@ class Round extends StatelessWidget {
     required this.onTap,
     this.size = 44,
     this.color,
+    this.ink,
   });
   final Glyph glyph;
   final String label;
   final VoidCallback? onTap;
   final double size;
-  final Color? color;
+
+  /// The circle, and the icon on it.
+  final Color? color, ink;
 
   @override
   Widget build(BuildContext context) {
@@ -238,7 +241,10 @@ class Round extends StatelessWidget {
           color: color ?? p.card,
           shape: BoxShape.circle,
         ),
-        child: Center(child: Ic(glyph, color: p.ink)),
+        child: Opacity(
+          opacity: onTap == null ? .4 : 1,
+          child: Center(child: Ic(glyph, color: ink ?? p.ink)),
+        ),
       ),
     );
   }

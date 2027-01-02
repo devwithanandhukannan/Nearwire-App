@@ -33,16 +33,27 @@ void main() {
   group('the meter', () {
     test('settles on a steady speed and counts time down', () {
       final m = Meter(100000000);
-      for (var i = 0; i < 40; i++) {
+      for (var i = 0; i < 60; i++) {
         m.add(1000000, .1);
       }
       expect(m.now, closeTo(10e6, 1e5));
       expect(m.average, closeTo(10e6, 1));
       expect(m.peak, closeTo(10e6, 1e5));
-      expect(m.left, closeTo(6, .7));
+      expect(m.left, closeTo(4, .7));
       final before = m.left;
       m.add(1000000, .1);
       expect(m.left, lessThan(before));
+    });
+
+    test('progress in big steps is not a high peak', () {
+      // 36 Mbps in 4 MiB steps, as a real phone reported it: in pairs.
+      const step = 4 * 1024 * 1024;
+      final m = Meter(1000000000);
+      for (var i = 1; i <= 200; i++) {
+        m.add(i % 19 == 0 ? step * 2 : 0, .1);
+      }
+      expect(m.average, closeTo(4.4e6, .4e6));
+      expect(m.peak, lessThan(m.average * 1.3));
     });
 
     test('starts from the last speed to that device', () {
@@ -91,6 +102,43 @@ void main() {
       '"ok":true,"seconds":1,"average":3,"peak":3}]',
     );
     expect(store.loadHistory().single.title, '2 photos');
+    expect(store.loadHistory().single.peak, 0, reason: 'it was too high');
+  });
+
+  test('clearing takes received files only, and can be undone', () async {
+    final dir = Directory.systemTemp.createTempSync('nearwire');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    String at(String name) =>
+        [dir.path, ...name.split('/')].join(Platform.pathSeparator);
+    for (final name in ['mine.pdf', 'got.jpg', 'Trip/a.jpg', 'Work/b.jpg']) {
+      File(at(name))
+        ..createSync(recursive: true)
+        ..writeAsStringSync(name);
+    }
+    File(at('Work/notes.txt')).writeAsStringSync('mine');
+    final (app, _, services) = fakeApp();
+    services.disk = true;
+    app.settings
+      ..folder = dir.path
+      ..fresh.add(at('got.jpg'))
+      ..from.addAll({
+        for (final n in ['got.jpg', 'Trip/a.jpg', 'Work/b.jpg']) at(n): 'Mac',
+      });
+    await app.refreshFiles();
+    expect(app.received, hasLength(3));
+    final (gone, undo) = await app.delete(app.received);
+    expect(gone, 3);
+    expect(app.files.map((e) => e.name).toSet(), {
+      'mine.pdf',
+      'Work',
+      'notes.txt',
+    });
+    expect(app.settings.from, isEmpty);
+    await undo();
+    expect(File(at('Trip/a.jpg')).readAsStringSync(), 'Trip/a.jpg');
+    expect(app.received, hasLength(3), reason: 'still known as received');
+    expect(app.settings.fresh, {at('got.jpg')});
+    app.dispose();
   });
 
   group('transfers', () {
@@ -122,6 +170,42 @@ void main() {
       ]);
     });
 
+    test('the fastest speed counts stopped transfers, not resumed bytes', () {
+      final (app, engine, _) = fakeApp();
+      final model = app.model;
+      engine.peers.add({'name': 'A', 'fingerprint': 'aa'});
+      model.refreshPeers();
+      model.add([const Picked('/tmp/x.mp4', 1000000000)]);
+      model.sendTo(model.devices.single);
+      void report(int done) => model.handle({
+        'type': 'progress',
+        'job': 1,
+        'done': done,
+        'total': 1000000000,
+      });
+      // 600 MB had arrived in an earlier try.
+      model.handle({'type': 'state', 'job': 1, 'id': 'f', 'state': 'sending'});
+      report(600000000);
+      for (var i = 1; i <= 60; i++) {
+        report(600000000 + i * 1000000);
+        model.tick(.1);
+      }
+      expect(model.fastest, closeTo(10e6, 1e5));
+      // The connection drops, and 100 MB more turns out to have arrived.
+      model.handle({'type': 'problem', 'job': 1, 'message': 'timed out'});
+      model.handle({'type': 'state', 'job': 1, 'id': 'f', 'state': 'sending'});
+      report(720000000);
+      model.tick(.1);
+      expect(model.jobs.single.fraction, closeTo(.72, .001));
+      expect(model.fastest, closeTo(10e6, 1e5));
+      model.cancel(model.jobs.single);
+      model.handle({'type': 'sent', 'job': 1, 'state': 'cancelled'});
+      expect(model.history.single.ok, isFalse);
+      expect(model.history.single.average, closeTo(10e6, 1e6));
+      expect(model.fastest, closeTo(10e6, 1e5));
+      app.dispose();
+    });
+
     test('a device reached by address can be sent to', () {
       final (app, engine, _) = fakeApp();
       final model = app.model;
@@ -135,6 +219,28 @@ void main() {
       model.add([const Picked('/tmp/x.pdf', 1000)]);
       app.send();
       expect(engine.last('send')['address'], '10.0.0.9:47100');
+      app.dispose();
+    });
+
+    test('open files are sent as they are, and closed after', () async {
+      final (app, engine, _) = fakeApp();
+      final model = app.model;
+      engine.peers.add({'name': 'A', 'fingerprint': 'aa'});
+      model.refreshPeers();
+      await model.addPaths(['fd:57/Film.mp4', 'fd:58/b.jpg']);
+      expect(model.picked.map((p) => (p.name, p.bytes)), [
+        ('Film.mp4', 500),
+        ('b.jpg', 500),
+      ]);
+      model.remove(model.picked.last);
+      expect(engine.last('release'), {'path': 'held:58/b.jpg'});
+      model.sendTo(model.devices.single);
+      expect(engine.last('send')['files'], ['held:57/Film.mp4']);
+      model.handle({'type': 'sent', 'job': 1, 'state': 'cancelled'});
+      expect(model.picked, hasLength(1), reason: 'kept for another try');
+      model.sendTo(model.devices.single);
+      model.handle({'type': 'sent', 'job': 2, 'state': 'completed'});
+      expect(engine.last('release'), {'path': 'held:57/Film.mp4'});
       app.dispose();
     });
 

@@ -13,6 +13,7 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'app.dart';
+import 'model.dart';
 import 'settings.dart' show DeviceKind;
 
 const device = MethodChannel('nearwire/device');
@@ -132,6 +133,18 @@ class System extends Services {
   }
 
   @override
+  Future<void> comeForward() async {
+    if (!Platform.isMacOS) return;
+    try {
+      await const MethodChannel(
+        'nearwire/window',
+      ).invokeMethod<void>('forward');
+    } on PlatformException catch (e) {
+      debugPrint('window: $e');
+    }
+  }
+
+  @override
   Future<void> alert(String title, String body, {required bool vibrate}) async {
     if (!_ready) return;
     try {
@@ -176,10 +189,39 @@ class System extends Services {
 
   @override
   Future<List<String>> pickFiles(void Function(bool) loading) async {
+    if (Platform.isAndroid) {
+      return readable(await device.invokeListMethod<Map>('pick'), loading);
+    }
     final files = await FilePicker.pickFiles(
       onFileLoading: (status) => loading(status == FilePickerStatus.picking),
     );
     return [for (final f in files) ?f.path];
+  }
+
+  /// Paths the model takes, from what Android handed over: open files as they
+  /// are, and the rest (such as files still in the cloud) copied in.
+  Future<List<String>> readable(
+    List<Map>? items,
+    void Function(bool) loading,
+  ) async {
+    final paths = <String>[];
+    final far = <String>[];
+    for (final item in items ?? const <Map>[]) {
+      final fd = item['fd'];
+      fd == null
+          ? far.add(item['uri'] as String)
+          : paths.add('$openFile$fd/${item['name']}');
+    }
+    if (far.isNotEmpty) {
+      loading(true);
+      try {
+        final copies = await device.invokeListMethod<String>('copy', far);
+        paths.addAll(copies ?? const []);
+      } finally {
+        loading(false);
+      }
+    }
+    return paths;
   }
 
   /// Deletes the copies that phones make of picked files.

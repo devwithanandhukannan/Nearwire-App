@@ -119,7 +119,14 @@ enum Glyph {
   up,
   down,
   info,
+  trash,
+  pencil,
+  moveTo,
+  newFolder,
 }
+
+const _folder =
+    'M3 7.5A2.5 2.5 0 0 1 5.5 5H9l2.5 2.5h7A2.5 2.5 0 0 1 21 10v7a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17z';
 
 /// The outline of a glyph, and any part of it that is filled.
 final _paths = <Glyph, (Path, Path?)>{};
@@ -133,12 +140,7 @@ final _paths = <Glyph, (Path, Path?)>{};
     ]),
     null,
   ),
-  Glyph.files => (
-    svgPath(
-      'M3 7.5A2.5 2.5 0 0 1 5.5 5H9l2.5 2.5h7A2.5 2.5 0 0 1 21 10v7a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17z',
-    ),
-    null,
-  ),
+  Glyph.files => (svgPath(_folder), null),
   Glyph.activity => (
     svgPath(
       'M7 4v15M7 19l-3.5-3.5M7 19l3.5-3.5M17 20V5M17 5l-3.5 3.5M17 5l3.5 3.5',
@@ -197,6 +199,21 @@ final _paths = <Glyph, (Path, Path?)>{};
   Glyph.tablet => (_box(3, 5, 18, 14, 2.2, 'M18 12h.01'), null),
   Glyph.up => (svgPath('M12 19V5M6 11l6-6 6 6'), null),
   Glyph.down => (svgPath('M12 5v14M6 13l6 6 6-6'), null),
+  Glyph.trash => (
+    svgPath(
+      'M5 7h14M9.5 7V5.5A1.5 1.5 0 0 1 11 4h2a1.5 1.5 0 0 1 1.5 1.5V7M6.5 7l.8 11.2a2 2 0 0 0 2 1.8h5.4a2 2 0 0 0 2-1.8L17.5 7M10.2 11v5M13.8 11v5',
+    ),
+    null,
+  ),
+  Glyph.pencil => (
+    svgPath('M4.5 19.5l1-4L16 5a2.1 2.1 0 0 1 3 3L8.5 18.5zM14 7l3 3'),
+    null,
+  ),
+  Glyph.moveTo => (
+    svgPath('$_folder M9 13.2h6M12.5 10.7l2.5 2.5-2.5 2.5'),
+    null,
+  ),
+  Glyph.newFolder => (svgPath('$_folder M12 11v5M9.5 13.5h5'), null),
   Glyph.info => (_circles(svgPath('M12 11v5M12 8h.01'), [(12, 12, 8.5)]), null),
 };
 

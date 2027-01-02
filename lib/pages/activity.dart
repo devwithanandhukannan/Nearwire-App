@@ -4,11 +4,13 @@ import 'package:flutter/material.dart' hide Card;
 
 import '../app.dart';
 import '../file_icon.dart';
+import '../icons.dart';
 import '../model.dart';
 import '../settings.dart';
 import '../theme.dart';
 import '../ui.dart';
 import 'page.dart';
+import 'sheets.dart';
 
 class ActivityPage extends StatefulWidget {
   const ActivityPage(this.app, {super.key});
@@ -21,6 +23,15 @@ class ActivityPage extends StatefulWidget {
 class _ActivityPageState extends State<ActivityPage> {
   /// Null for all, true for sent, false for received.
   bool? _sent;
+
+  Future<void> _clear() async {
+    final yes = await askDelete(
+      context,
+      'Clear activity?',
+      'The list and the fastest speed start over. Your files stay.',
+    );
+    if (yes) widget.app.model.clearHistory();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -38,41 +49,52 @@ class _ActivityPageState extends State<ActivityPage> {
       children: [
         TopBar(
           'Activity',
-          trailing: Container(
-            padding: const EdgeInsets.all(3),
-            decoration: BoxDecoration(
-              color: p.fill,
-              borderRadius: BorderRadius.circular(14),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                for (final (value, label) in const [
-                  (null, 'All'),
-                  (true, 'Sent'),
-                  (false, 'Received'),
-                ])
-                  Press(
-                    selected: _sent == value,
-                    onTap: () => setState(() => _sent = value),
-                    child: AnimatedContainer(
-                      duration: motion(context, quick),
-                      constraints: const BoxConstraints(minHeight: 38),
-                      padding: const EdgeInsets.symmetric(horizontal: 14),
-                      decoration: BoxDecoration(
-                        color: _sent == value
-                            ? (p.dark ? const Color(0xFF55555B) : Colors.white)
-                            : p.fill.withValues(alpha: 0),
-                        borderRadius: BorderRadius.circular(11),
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                padding: const EdgeInsets.all(3),
+                decoration: BoxDecoration(
+                  color: p.fill,
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    for (final (value, label) in const [
+                      (null, 'All'),
+                      (true, 'Sent'),
+                      (false, 'Received'),
+                    ])
+                      Press(
+                        selected: _sent == value,
+                        onTap: () => setState(() => _sent = value),
+                        child: AnimatedContainer(
+                          duration: motion(context, quick),
+                          constraints: const BoxConstraints(minHeight: 38),
+                          padding: const EdgeInsets.symmetric(horizontal: 14),
+                          decoration: BoxDecoration(
+                            color: _sent == value
+                                ? (p.dark
+                                      ? const Color(0xFF55555B)
+                                      : Colors.white)
+                                : p.fill.withValues(alpha: 0),
+                            borderRadius: BorderRadius.circular(11),
+                          ),
+                          child: Center(
+                            widthFactor: 1,
+                            child: Text(label, style: type(13, p.ink, 600)),
+                          ),
+                        ),
                       ),
-                      child: Center(
-                        widthFactor: 1,
-                        child: Text(label, style: type(13, p.ink, 600)),
-                      ),
-                    ),
-                  ),
+                  ],
+                ),
+              ),
+              if (app.model.history.isNotEmpty) ...[
+                const SizedBox(width: 8),
+                Round(Glyph.trash, label: 'Clear activity', onTap: _clear),
               ],
-            ),
+            ],
           ),
         ),
         const SizedBox(height: 8),

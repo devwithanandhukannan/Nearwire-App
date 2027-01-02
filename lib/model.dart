@@ -78,6 +78,11 @@ class Device {
       avatars[fingerprint.codeUnits.fold(0, (a, b) => a + b) % avatars.length];
 }
 
+/// Starts the path of a file Android has opened for the app: then its number
+/// and its name. The engine takes it over and answers with a [_held] path.
+const openFile = 'fd:';
+const _held = 'held:';
+
 class Picked {
   const Picked(this.path, this.bytes, {this.folder = false});
   final String path;
@@ -143,6 +148,9 @@ class Job {
 
   int done = 0;
   bool started = false;
+
+  /// The next report says where the transfer starts from, not what has moved.
+  bool starting = false;
 
   /// Paused by the user.
   bool paused = false;
@@ -249,6 +257,15 @@ class Model extends ChangeNotifier {
 
   Question? get question => questions.firstOrNull;
   bool get busy => jobs.isNotEmpty;
+
+  /// The best speed seen in any transfer, in bytes per second. Stopped ones
+  /// count too: they moved just as fast while they ran.
+  double get fastest => [
+    for (final j in jobs) j.meter.peak,
+    // Too short for a peak. Under half a second an average means little.
+    for (final r in history)
+      r.peak > 0 ? r.peak : (r.seconds >= .5 ? r.average : 0.0),
+  ].fold(0, max);
   int get pickedBytes => picked.fold(0, (sum, p) => sum + p.bytes);
   Job? jobFor(String fingerprint) =>
       jobs.where((j) => j.fingerprint == fingerprint).firstOrNull;
@@ -411,6 +428,15 @@ class Model extends ChangeNotifier {
   Future<void> addPaths(Iterable<String> paths) async {
     final items = <Picked>[];
     for (final path in paths) {
+      if (path.startsWith(openFile)) {
+        final cut = path.indexOf('/');
+        final held = run('hold', {
+          'fd': int.parse(path.substring(openFile.length, cut)),
+          'name': path.substring(cut + 1),
+        });
+        if (held != null) items.add(Picked(held['path'], held['bytes']));
+        continue;
+      }
       try {
         if (await FileSystemEntity.isDirectory(path)) {
           var bytes = 0;
@@ -430,8 +456,13 @@ class Model extends ChangeNotifier {
     add(items);
   }
 
+  /// Closes an open file nobody needs here. A transfer keeps its own hold.
+  void _letGo(Picked item) {
+    if (item.path.startsWith(_held)) run('release', {'path': item.path});
+  }
+
   void remove(Picked item) {
-    picked.remove(item);
+    if (picked.remove(item)) _letGo(item);
     notifyListeners();
   }
 
@@ -590,8 +621,10 @@ class Model extends ChangeNotifier {
         if (job.lost) _back(job);
         // Bytes arriving means the sender has carried on.
         if (!job.sending) job.paused = false;
-        job.done = e['done'];
         if ((e['total'] as int) > 0) job.meter.total = e['total'];
+        if (job.starting) job.meter.skip(max(0, e['done'] - job.done));
+        job.starting = false;
+        job.done = e['done'];
       case 'saved':
         final path = e['path'] as String;
         _jobOf(e)?.saved.add(path);
@@ -692,6 +725,7 @@ class Model extends ChangeNotifier {
     switch (state) {
       case 'sending':
         job.started = true;
+        job.starting = true;
         job.paused = false;
         if (job.lost) _back(job);
       case 'paused':
@@ -728,7 +762,9 @@ class Model extends ChangeNotifier {
         speeds[job.fingerprint!] = job.meter.average;
       }
       // Only what went; anything added meanwhile stays for next time.
-      if (job.sending) picked.removeWhere(job.picked.contains);
+      if (job.sending) {
+        picked.where(job.picked.contains).toList().forEach(remove);
+      }
     }
     final device = deviceCalled(job.peer);
     history.insert(
@@ -750,6 +786,13 @@ class Model extends ChangeNotifier {
     if (history.length > 200) history.removeLast();
     onHistory?.call();
     if (ok) onEvent?.call(Finished(job));
+  }
+
+  /// Forgets past transfers. The files themselves stay.
+  void clearHistory() {
+    history.clear();
+    onHistory?.call();
+    notifyListeners();
   }
 
   /// Says what happened and what to do next.

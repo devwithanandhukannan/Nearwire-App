@@ -1,5 +1,6 @@
 package io.github.devwithanandhukannan.nearwire
 
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
@@ -16,6 +17,8 @@ import android.webkit.MimeTypeMap
 import androidx.core.content.FileProvider
 import android.provider.OpenableColumns
 import android.provider.Settings
+import android.system.Os
+import android.system.OsConstants
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -90,21 +93,89 @@ class MainActivity : FlutterActivity() {
                 intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM).orEmpty()
             else -> return
         }
-        // Only another app's content. A file path, or our own provider, could
-        // point at this app's private files, such as its identity key.
-        shared = uris.filter {
-            it.scheme == "content" && it.authority?.startsWith(packageName) != true
+        shared = uris.filter(::foreign)
+    }
+
+    private fun nameOf(uri: Uri): String {
+        val name = runCatching {
+            contentResolver
+                .query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                ?.use { if (it.moveToFirst()) it.getString(0) else null }
+        }.getOrNull() ?: uri.lastPathSegment ?: "file"
+        return File(name).name.takeUnless { it.isEmpty() || it == "." || it == ".." } ?: "file"
+    }
+
+    /**
+     * Opens the original, so that nothing has to be copied before sending.
+     * Null if it is not a plain file, such as one still in the cloud. The
+     * engine owns the number it returns, and closes it.
+     */
+    private fun original(uri: Uri): Int? = runCatching {
+        contentResolver.openFileDescriptor(uri, "r")?.use {
+            if (OsConstants.S_ISREG(Os.fstat(it.fileDescriptor).st_mode)) it.detachFd() else null
+        }
+    }.getOrNull()
+
+    /** What was chosen: an open file where possible, or the address to copy from. */
+    private fun gather(uris: List<Uri>, result: MethodChannel.Result) {
+        thread {
+            val items = uris.map { uri ->
+                val fd = original(uri)
+                if (fd != null) mapOf("name" to nameOf(uri), "fd" to fd)
+                else mapOf("uri" to uri.toString())
+            }
+            runOnUiThread { result.success(items) }
         }
     }
 
-    /** Copies one shared item into the cache, where the engine can read it. */
+    private var picking: MethodChannel.Result? = null
+
+    private fun pick(result: MethodChannel.Result) {
+        picking?.success(emptyList<Any>())
+        picking = result
+        val choose = Intent(Intent.ACTION_OPEN_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE)
+            .setType("*/*")
+            .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+        try {
+            @Suppress("DEPRECATION")
+            startActivityForResult(choose, PICK)
+        } catch (e: Exception) {
+            picking = null
+            result.error("picker", e.message, null)
+        }
+    }
+
+    @Deprecated("The newer way needs another kind of activity")
+    override fun onActivityResult(code: Int, outcome: Int, data: Intent?) {
+        @Suppress("DEPRECATION")
+        super.onActivityResult(code, outcome, data)
+        if (code != PICK) return
+        val result = picking ?: return
+        picking = null
+        val many = data?.clipData
+        val uris = when {
+            outcome != Activity.RESULT_OK -> emptyList()
+            many != null -> (0 until many.itemCount).map { many.getItemAt(it).uri }
+            else -> listOfNotNull(data?.data)
+        }
+        gather(uris.filter(::foreign), result)
+    }
+
+    /**
+     * Only another app's content. A file path, or our own provider, could
+     * point at this app's private files, such as its identity key.
+     */
+    private fun foreign(uri: Uri) =
+        uri.scheme == "content" && uri.authority?.startsWith(packageName) != true
+
+    private companion object {
+        const val PICK = 4710
+    }
+
+    /** Copies one item into the cache, for when it cannot be read in place. */
     private fun copy(uri: Uri, folder: File): String? = runCatching {
-        var name = contentResolver
-            .query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
-            ?.use { if (it.moveToFirst()) it.getString(0) else null }
-            ?: uri.lastPathSegment
-            ?: "file"
-        name = File(name).name.takeUnless { it.isEmpty() || it == "." || it == ".." } ?: "file"
+        val name = nameOf(uri)
         var target = File(folder, name)
         var n = 1
         while (target.exists()) target = File(folder, "${n++}-$name")
@@ -165,6 +236,12 @@ class MainActivity : FlutterActivity() {
                 if (call.method == "shared") {
                     val uris = shared
                     shared = emptyList()
+                    return@setMethodCallHandler gather(uris, result)
+                }
+                if (call.method == "pick") return@setMethodCallHandler pick(result)
+                if (call.method == "copy") {
+                    val uris = (call.arguments as List<*>)
+                        .map { Uri.parse(it as String) }.filter(::foreign)
                     val folder = File(cacheDir, "shared/${System.currentTimeMillis()}")
                     thread {
                         if (uris.isNotEmpty()) folder.mkdirs()

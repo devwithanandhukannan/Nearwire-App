@@ -142,12 +142,13 @@ void main() {
   });
 
   testWidgets('a request is answered from any page', (tester) async {
-    final (app, engine, _) = fakeApp(desktop: true);
+    final (app, engine, services) = fakeApp(desktop: true);
     await show(tester, app, window);
     await tester.tap(find.bySemanticsLabel('Activity'));
     await settle(tester);
     app.model.handle(offer(7, total: 1000000));
     await settle(tester);
+    expect(services.forward, 1);
     expect(find.text('Studio Mac wants to share'), findsOneWidget);
     expect(engine.names, isNot(contains('answer')));
     await tester.tap(find.text('Accept'));
@@ -182,6 +183,59 @@ void main() {
     await tester.tap(find.text('Accept'), warnIfMissed: false);
     expect(engine.names, isNot(contains('answer')));
     await close(tester, app);
+  });
+
+  testWidgets('files can be chosen and deleted, and activity cleared', (
+    tester,
+  ) async {
+    for (final screen in const [Size(360, 640), window]) {
+      final (app, _, services) = fakeApp(desktop: screen.width > 700);
+      services.files = [
+        Entry('/s/a.pdf', 1000, DateTime(2027)),
+        Entry('/s/b.pdf', 2000, DateTime(2027)),
+      ];
+      app.settings.from['/s/a.pdf'] = 'Mac';
+      await show(tester, app, screen);
+      app.go(Section.files);
+      await settle(tester);
+      await tester.tap(find.bySemanticsLabel('Delete files'));
+      await settle(tester);
+      expect(find.text('1 file, 1 KB'), findsOneWidget);
+      await tester.tap(find.text('Choose files'));
+      await settle(tester);
+      expect(find.text('0 chosen'), findsOneWidget);
+      await tester.tap(find.bySemanticsLabel('Choose all'));
+      await settle(tester);
+      expect(find.text('2 chosen'), findsOneWidget);
+      await tester.tap(find.bySemanticsLabel('Delete chosen files'));
+      await settle(tester);
+      expect(find.text('Delete 2 files?'), findsOneWidget);
+      await tester.tap(find.text('Keep'));
+      await settle(tester);
+      expect(app.files, hasLength(2));
+      await tester.tap(find.bySemanticsLabel('Stop choosing'));
+      await settle(tester);
+      await tester.tap(find.text('a.pdf'));
+      await settle(tester);
+      for (final label in ['Send', 'Move', 'Rename', 'Delete']) {
+        expect(find.bySemanticsLabel(label), findsOneWidget);
+      }
+      await tester.tapAt(const Offset(5, 5));
+      await settle(tester);
+
+      app.model.handle(offer(7));
+      app.model.answer(app.model.question!, true);
+      app.model.handle({'type': 'state', 'id': 'f', 'state': 'completed'});
+      app.go(Section.activity);
+      await settle(tester);
+      await tester.tap(find.bySemanticsLabel('Clear activity'));
+      await settle(tester);
+      await tester.tap(find.text('Delete'));
+      await settle(tester);
+      expect(app.model.history, isEmpty);
+      expect(tester.takeException(), isNull, reason: '$screen');
+      await tester.pump(const Duration(seconds: 10));
+    }
   });
 
   testWidgets('every page and bar state fits, light and dark', (tester) async {

@@ -38,6 +38,9 @@ abstract class Services {
   /// False if the system refused.
   Future<bool> requestNotifications();
   Future<void> alert(String title, String body, {required bool vibrate});
+
+  /// Puts the window in front, for a question someone is waiting on.
+  Future<void> comeForward();
   Future<void> vibrate();
   Future<void> chime();
 
@@ -243,6 +246,70 @@ class App extends ChangeNotifier {
     _changed();
   }
 
+  /// Files that came through NearWire and are still where it put them. Anything
+  /// else in the folder is the user's own.
+  List<Entry> get received => [
+    for (final e in files)
+      if (!e.folder &&
+          (settings.from.containsKey(e.path) ||
+              settings.fresh.contains(e.path)))
+        e,
+  ];
+
+  /// Sets [entries] aside. Returns how many went, and how to bring them back.
+  Future<(int, Future<void> Function())> delete(List<Entry> entries) async {
+    final root = this.root;
+    final gone = <(Entry, String)>[];
+    bool within(String path, Entry e) =>
+        path == e.path || path.startsWith('${e.path}${Platform.pathSeparator}');
+    // Listing the folder again forgets these, and Undo needs them.
+    final fresh = settings.fresh
+        .where((p) => entries.any((e) => within(p, e)))
+        .toList();
+    final from = {
+      for (final m in settings.from.entries)
+        if (entries.any((e) => within(m.key, e))) m.key: m.value,
+    };
+    for (final e in entries) {
+      try {
+        gone.add((e, await trash(e, root)));
+      } on FileSystemException catch (error) {
+        debugPrint('delete: $error');
+      }
+    }
+    await dropEmpty([for (final (e, _) in gone) e], root);
+    if (gone.length < entries.length) {
+      say(
+        'Some files are still there',
+        '${count(entries.length - gone.length)} could not be deleted.',
+      );
+    }
+    await refreshFiles();
+    store?.saveSettings(settings);
+    return (
+      gone.length,
+      () async {
+        for (final (e, where) in gone) {
+          try {
+            // Under another name, the marks would be for a different file.
+            if (await restore(e, where) != e.path) continue;
+          } on FileSystemException catch (error) {
+            debugPrint('undo: $error');
+            say('Couldn’t bring back ${e.name}');
+            continue;
+          }
+          settings.fresh.addAll(fresh.where((p) => within(p, e)));
+          settings.from.addAll({
+            for (final m in from.entries)
+              if (within(m.key, e)) m.key: m.value,
+          });
+        }
+        await refreshFiles();
+        store?.saveSettings(settings);
+      },
+    );
+  }
+
   bool get _away => away?.call() ?? false;
 
   /// Whether the app is off screen. Set by the window that owns this.
@@ -254,6 +321,8 @@ class App extends ChangeNotifier {
         if (settings.vibrate) unawaited(services.vibrate());
         if (settings.sound) unawaited(services.chime());
         expanded = false;
+        // A banner is gone in seconds, and the other person waits for a yes.
+        unawaited(services.comeForward());
         if (_away && settings.notify) {
           final name = model.displayName(question.peer);
           final body = switch (question) {
@@ -516,18 +585,18 @@ class App extends ChangeNotifier {
   /// True while the system is still copying the picked files in.
   bool preparing = false;
 
+  void setPreparing(bool on) {
+    preparing = on;
+    _changed();
+  }
+
   Future<void> addFiles() => _pick(() async {
     // Copies from earlier picks are no longer needed.
     if (model.picked.isEmpty && model.jobs.isEmpty) {
       await services.clearCopies();
     }
     try {
-      await _add(
-        await services.pickFiles((loading) {
-          preparing = loading;
-          _changed();
-        }),
-      );
+      await _add(await services.pickFiles(setPreparing));
     } finally {
       preparing = false;
       _changed();

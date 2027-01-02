@@ -1,8 +1,9 @@
 //! The app's view of the Nearwire engine: commands go in as JSON, and results
 //! and questions come out as JSON events that the app polls.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::ffi::{CStr, CString, c_char};
+use std::fs::File;
 use std::net::{IpAddr, SocketAddr, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -11,6 +12,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use nearwire_core::send::Controller;
+use nearwire_core::source::Input;
 use nearwire_core::{
     Config, Engine, Event, Fingerprint, Receiver, Request, State, Target, Ticket, Ui, discovery,
 };
@@ -93,6 +95,9 @@ struct App {
     receiver: Mutex<Option<(Receiver, Option<discovery::Advertisement>)>>,
     /// Transfers this device is sending, by the number the app was given.
     sending: Arc<Mutex<HashMap<u64, Controller>>>,
+    /// Every address each device announced, from the last search that saw it.
+    /// The app shows one; connecting tries them all.
+    seen: Arc<Mutex<HashMap<Fingerprint, Vec<SocketAddr>>>>,
     jobs: AtomicU64,
 }
 
@@ -153,22 +158,60 @@ fn lan_ip() -> Option<IpAddr> {
     Some(socket.local_addr().ok()?.ip())
 }
 
+/// `addr`, then the rest of `all`.
+fn first(addr: SocketAddr, all: &[SocketAddr]) -> Vec<SocketAddr> {
+    let rest = all.iter().copied().filter(|a| *a != addr);
+    std::iter::once(addr).chain(rest).collect()
+}
+
 fn text<'a>(command: &'a Value, key: &str) -> Result<&'a str, String> {
     command[key]
         .as_str()
         .ok_or_else(|| format!("missing {key}"))
 }
 
-fn files(command: &Value) -> Vec<PathBuf> {
+/// Files Android opened for the app, by the path the app knows them by.
+static HELD: Mutex<BTreeMap<String, (String, Arc<File>)>> = Mutex::new(BTreeMap::new());
+
+/// Takes over an open file. The same file chosen twice is held once.
+#[cfg(unix)]
+fn hold(fd: i32, name: &str) -> Result<Value, String> {
+    use std::os::fd::{FromRawFd, OwnedFd};
+    use std::os::unix::fs::MetadataExt;
+    if fd < 0 {
+        return Err("not an open file".into());
+    }
+    // SAFETY: Android detached this descriptor for us, so nothing else owns it.
+    let file = File::from(unsafe { OwnedFd::from_raw_fd(fd) });
+    let meta = file.metadata().map_err(|e| e.to_string())?;
+    let path = format!("held:{}-{}/{name}", meta.dev(), meta.ino());
+    HELD.lock()
+        .expect("lock")
+        .insert(path.clone(), (name.into(), Arc::new(file)));
+    Ok(json!({"path": path, "bytes": meta.len()}))
+}
+
+#[cfg(not(unix))]
+fn hold(_fd: i32, _name: &str) -> Result<Value, String> {
+    Err("not available on this system".into())
+}
+
+fn files(command: &Value) -> Result<Vec<Input>, String> {
+    let held = HELD.lock().expect("lock");
     command["files"]
         .as_array()
-        .map(|list| {
-            list.iter()
-                .filter_map(|v| v.as_str())
-                .map(PathBuf::from)
-                .collect()
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v.as_str())
+        .map(|path| match held.get(path) {
+            Some((name, file)) => Ok(Input::Open {
+                name: name.clone(),
+                file: file.clone(),
+            }),
+            None if path.starts_with("held:") => Err("choose the files again".into()),
+            None => Ok(Input::Path(path.into())),
         })
-        .unwrap_or_default()
+        .collect()
 }
 
 fn avatar_of(command: &Value) -> Option<u8> {
@@ -195,6 +238,7 @@ fn start(command: &Value) -> Result<Value, String> {
             avatar: Mutex::new(avatar_of(command)),
             receiver: Mutex::new(None),
             sending: Arc::default(),
+            seen: Arc::default(),
             jobs: AtomicU64::new(1),
         });
     }
@@ -269,6 +313,7 @@ fn run(command: &Value) -> Result<Value, String> {
         }
         "discover" => {
             let own = engine.identity().fingerprint();
+            let seen = app.seen.clone();
             std::thread::spawn(move || {
                 let paired: Vec<Fingerprint> = engine
                     .peers()
@@ -277,6 +322,11 @@ fn run(command: &Value) -> Result<Value, String> {
                     .unwrap_or_default();
                 match discovery::browse(Duration::from_secs(2)) {
                     Ok(found) => {
+                        seen.lock().expect("lock").extend(
+                            found
+                                .iter()
+                                .map(|f| (f.fingerprint, [&[f.addr], &f.others[..]].concat())),
+                        );
                         let list: Vec<_> = found
                             .iter()
                             .filter(|f| f.fingerprint != own)
@@ -295,6 +345,14 @@ fn run(command: &Value) -> Result<Value, String> {
                     Err(e) => bridge.push(json!({"type": "problem", "message": e.to_string()})),
                 }
             });
+            Ok(json!({}))
+        }
+        "hold" => {
+            let fd = command["fd"].as_i64().and_then(|n| i32::try_from(n).ok());
+            hold(fd.ok_or("missing fd")?, text(command, "name")?)
+        }
+        "release" => {
+            HELD.lock().expect("lock").remove(text(command, "path")?);
             Ok(json!({}))
         }
         "peers" => {
@@ -318,15 +376,22 @@ fn run(command: &Value) -> Result<Value, String> {
             let addr: SocketAddr = text(command, "address")?
                 .parse()
                 .map_err(|_| "enter the address as IP:port")?;
+            let addrs = app
+                .seen
+                .lock()
+                .expect("lock")
+                .values()
+                .find(|all| all.contains(&addr))
+                .map_or(vec![addr], |all| first(addr, all));
             app.runtime.spawn(async move {
-                if let Err(e) = engine.pair(addr).await {
+                if let Err(e) = engine.pair_any(&addrs).await {
                     bridge.push(json!({"type": "failed", "message": e.to_string()}));
                 }
             });
             Ok(json!({}))
         }
         "send" => {
-            let paths = files(command);
+            let inputs = files(command)?;
             let ticket = command["ticket"]
                 .as_str()
                 .map(|t| Ticket::parse(t.trim()))
@@ -340,6 +405,7 @@ fn run(command: &Value) -> Result<Value, String> {
             };
             let known: Option<SocketAddr> =
                 command["address"].as_str().and_then(|a| a.parse().ok());
+            let seen = app.seen.lock().expect("lock").get(&fingerprint).cloned();
             let sending = app.sending.clone();
             let job = app.jobs.fetch_add(1, Ordering::Relaxed);
             let tagged = Arc::new(Tagged {
@@ -349,16 +415,16 @@ fn run(command: &Value) -> Result<Value, String> {
             let engine = new_engine(&app.home, &engine.identity().name, tagged)?;
             app.runtime.spawn(async move {
                 let result: Result<State, String> = async {
-                    let addr = match (&ticket, known) {
+                    let addrs = match (&ticket, known) {
                         (Some(ticket), _) => {
                             if !engine.peers().contains(fingerprint).map_err(fail)? {
                                 engine.pair_with_ticket(ticket).await.map_err(fail)?;
                             }
-                            ticket.addr
+                            first(ticket.addr, &seen.unwrap_or_default())
                         }
-                        (None, Some(addr)) => addr,
+                        (None, Some(addr)) => first(addr, &seen.unwrap_or_default()),
                         (None, None) => {
-                            tokio::task::spawn_blocking(|| {
+                            let found = tokio::task::spawn_blocking(|| {
                                 discovery::browse(Duration::from_secs(2))
                             })
                             .await
@@ -366,13 +432,16 @@ fn run(command: &Value) -> Result<Value, String> {
                             .map_err(fail)?
                             .into_iter()
                             .find(|f| f.fingerprint == fingerprint)
-                            .ok_or("device not found: is it receiving, on the same network?")?
-                            .addr
+                            .ok_or("device not found: is it receiving, on the same network?")?;
+                            first(found.addr, &found.others)
                         }
                     };
-                    let transfer = engine
-                        .send(Target { addr, fingerprint }, &paths)
-                        .map_err(fail)?;
+                    let target = Target {
+                        addr: addrs[0],
+                        others: addrs[1..].to_vec(),
+                        fingerprint,
+                    };
+                    let transfer = engine.send_inputs(target, &inputs).map_err(fail)?;
                     sending
                         .lock()
                         .expect("lock")

@@ -14,6 +14,23 @@ class MainFlutterWindow: NSWindow {
 
     RegisterGeneratedPlugins(registry: flutterViewController)
 
+    FlutterMethodChannel(
+      name: "nearwire/window", binaryMessenger: flutterViewController.engine.binaryMessenger
+    ).setMethodCallHandler { [weak self] call, result in
+      guard call.method == "forward" else { return result(FlutterMethodNotImplemented) }
+      self?.comeForward()
+      result(nil)
+    }
+
     super.awakeFromNib()
+  }
+
+  /// Shows the window over the others, without taking the keyboard: whatever
+  /// is being typed elsewhere must not answer the question.
+  private func comeForward() {
+    if NSApp.isHidden { NSApp.unhideWithoutActivation() }
+    if isMiniaturized { deminiaturize(nil) }
+    orderFrontRegardless()
+    if !NSApp.isActive { NSApp.requestUserAttention(.criticalRequest) }
   }
 }
