@@ -4,6 +4,10 @@ Send files between your own devices over the local network, encrypted, with no
 cloud service or account. This is the app; the protocol and engine are in
 [Nearwire](https://github.com/devwithanandhukannan/Nearwire).
 
+![NearWire](docs/media/thumbnail.png)
+
+[Watch the video](docs/media/nearwire.mp4)
+
 **Early preview.** It has not had an independent security review.
 
 ## Download
@@ -53,6 +57,15 @@ quit it with ⌘Q. On Windows and Linux, minimise it to keep it running.
 
 If the devices don't find each other, press the code button at the top right:
 scan or paste the other device's code, or type its address.
+
+## How it works
+
+![Split, send, protect, check](docs/media/protocol.png)
+
+![Measured speed](docs/media/benchmarks.png)
+
+All results and how they were measured:
+[BENCHMARKS.md](https://github.com/devwithanandhukannan/Nearwire/blob/main/BENCHMARKS.md).
 
 ## iPhone and iPad
 
