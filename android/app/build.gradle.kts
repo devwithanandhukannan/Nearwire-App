@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
@@ -27,23 +29,29 @@ android {
         versionName = flutter.versionName
     }
 
-    // A release keystore comes from the environment and is never committed.
-    val keystore = System.getenv("NEARWIRE_KEYSTORE")
+    // The release key comes from the environment (GitHub) or from
+    // android/key.properties (this computer). Neither is ever committed.
+    val local = Properties().apply {
+        val file = rootProject.file("key.properties")
+        if (file.exists()) file.inputStream().use { load(it) }
+    }
+    val keystore = System.getenv("NEARWIRE_KEYSTORE") ?: local.getProperty("storeFile")
+    val keystorePassword =
+        System.getenv("NEARWIRE_KEYSTORE_PASSWORD")?.ifEmpty { null } ?: local.getProperty("storePassword")
     signingConfigs {
         if (keystore != null) {
             create("release") {
                 storeFile = file(keystore)
-                storePassword = System.getenv("NEARWIRE_KEYSTORE_PASSWORD")
+                storePassword = keystorePassword
                 keyAlias = "nearwire"
-                keyPassword = System.getenv("NEARWIRE_KEYSTORE_PASSWORD")
+                keyPassword = keystorePassword
             }
         }
     }
 
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
+            // Without the release key (forks, pull requests) the debug key is used.
             signingConfig = signingConfigs.getByName(if (keystore != null) "release" else "debug")
         }
     }

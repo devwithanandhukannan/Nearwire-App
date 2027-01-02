@@ -96,6 +96,13 @@ the `nearwire` binary and run `flutter test`.
 `swift tool/icons.swift` (on a Mac) redraws every app icon from
 `assets/icon.svg`.
 
+The Android release key has this SHA-256 fingerprint. Builds without the key use
+your own debug key, and cannot update an app installed from Releases.
+
+```
+eaa55a396637da7e901cfac76c3b84c831d6b09f3c9040def027d1994bc52601
+```
+
 ## Licence
 
 [MIT](LICENSE). The Inter font, used outside Apple systems, is under the SIL Open Font

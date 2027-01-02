@@ -8,6 +8,8 @@ on:
 env:
   FLUTTER_VERSION: 3.44.6
   ENGINE_REV: b90d420
+  # Public fingerprint of the Android release key.
+  ANDROID_CERT_SHA256: eaa55a396637da7e901cfac76c3b84c831d6b09f3c9040def027d1994bc52601
 
 jobs:
   desktop:
@@ -86,12 +88,23 @@ jobs:
           if [ -n "$KEYSTORE_BASE64" ]; then
             echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
             export NEARWIRE_KEYSTORE="$RUNNER_TEMP/release.jks"
+          elif [ "$GITHUB_REF_TYPE" = tag ]; then
+            echo "::error::The signing secrets are missing, so this release would not update installed apps."
+            exit 1
           fi
           flutter build apk --release 2>&1 | tee log.txt || {
             tail -40 log.txt | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}' | sed 's/^/::error::/'
             exit 1
           }
           cp build/app/outputs/flutter-apk/app-release.apk Nearwire-android.apk
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            apksigner=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner
+            "$apksigner" verify --print-certs Nearwire-android.apk | tee certs.txt
+            grep -q "$ANDROID_CERT_SHA256" certs.txt || {
+              echo "::error::The APK is not signed with the NearWire release key."
+              exit 1
+            }
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: android
