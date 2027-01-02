@@ -1,7 +1,6 @@
-// The live notch: a black shape hanging from the top centre. It asks, reports
+// The live island: a black capsule floating at the top centre. It asks, reports
 // and counts along while files move.
 
-import 'dart:async';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
@@ -43,45 +42,63 @@ class Notch extends StatelessWidget {
       _ when app.preparing => (const ValueKey('preparing'), const _Busy()),
       _ when job != null => (
         ValueKey('job ${job.serial} ${app.expanded}'),
-        app.expanded ? _Full(app, job) : _Roll(app, job),
+        app.expanded ? _Full(app, job) : _Compact(app, job),
       ),
       _ => (const ValueKey('none'), null),
     };
+    // A capsule that floats clear of the edge and of the status bar.
+    final gap = content == null ? 0.0 : top + (top > 0 ? 4 : 12);
     return Semantics(
       container: true,
       liveRegion: q != null || app.finished != null || app.note != null,
-      child: CustomPaint(
-        painter: _Shape(),
-        child: _Measure(
-          onChange: (value) => WidgetsBinding.instance.addPostFrameCallback(
-            (_) => height.value = value,
-          ),
-          child: Grow(
-            duration: motion(context, slow),
-            curve: soft,
-            alignment: Alignment.topCenter,
-            child: SizedBox(
-              width: width,
-              child: content == null
-                  ? const SizedBox()
-                  : Padding(
-                      padding: EdgeInsets.only(top: top),
-                      child: ConstrainedBox(
-                        constraints: BoxConstraints(
-                          maxHeight: screen.height - top - 16,
-                        ),
-                        child: SingleChildScrollView(
-                          child: DefaultTextStyle(
-                            style: type(14, Colors.white),
-                            child: AnimatedSwitcher(
-                              duration: motion(context, gentle),
-                              reverseDuration: Duration.zero,
-                              child: KeyedSubtree(key: key, child: content),
+      child: _Measure(
+        onChange: (value) => WidgetsBinding.instance.addPostFrameCallback(
+          (_) => height.value = value,
+        ),
+        child: Padding(
+          padding: EdgeInsets.only(top: gap),
+          child: DecoratedBox(
+            decoration: content == null
+                ? const BoxDecoration()
+                : BoxDecoration(
+                    color: notchBlack,
+                    borderRadius: BorderRadius.circular(32),
+                    border: Border.all(color: const Color(0x1FFFFFFF)),
+                    boxShadow: const [
+                      BoxShadow(
+                        color: Color(0x40000000),
+                        blurRadius: 24,
+                        offset: Offset(0, 8),
+                      ),
+                    ],
+                  ),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(32),
+              child: Grow(
+                duration: motion(context, slow),
+                curve: springy,
+                alignment: Alignment.topCenter,
+                child: SizedBox(
+                  width: width,
+                  child: content == null
+                      ? const SizedBox()
+                      : ConstrainedBox(
+                          constraints: BoxConstraints(
+                            maxHeight: screen.height - gap - 16,
+                          ),
+                          child: SingleChildScrollView(
+                            child: DefaultTextStyle(
+                              style: type(14, Colors.white),
+                              child: AnimatedSwitcher(
+                                duration: motion(context, gentle),
+                                reverseDuration: Duration.zero,
+                                child: KeyedSubtree(key: key, child: content),
+                              ),
                             ),
                           ),
                         ),
-                      ),
-                    ),
+                ),
+              ),
             ),
           ),
         ),
@@ -138,34 +155,6 @@ class _MeasureBox extends RenderProxyBox {
     super.performLayout();
     if (this.size.height != _last) onChange(_last = this.size.height);
   }
-}
-
-/// Black, round at the bottom, with curved shoulders where it meets the edge.
-class _Shape extends CustomPainter {
-  @override
-  void paint(Canvas canvas, Size size) {
-    final w = size.width, h = size.height;
-    if (h < 1) return;
-    final r = min(30.0, h), s = min(22.0, h);
-    final path = Path()
-      ..moveTo(-s, 0)
-      ..arcToPoint(Offset(0, s), radius: Radius.circular(s))
-      ..lineTo(0, h - r)
-      ..arcToPoint(Offset(r, h), radius: Radius.circular(r), clockwise: false)
-      ..lineTo(w - r, h)
-      ..arcToPoint(
-        Offset(w, h - r),
-        radius: Radius.circular(r),
-        clockwise: false,
-      )
-      ..lineTo(w, s)
-      ..arcToPoint(Offset(w + s, 0), radius: Radius.circular(s))
-      ..close();
-    canvas.drawPath(path, Paint()..color = notchBlack);
-  }
-
-  @override
-  bool shouldRepaint(_Shape old) => false;
 }
 
 class _Who extends StatelessWidget {
@@ -388,139 +377,94 @@ List<(String, String)> details(App app, Job job) {
   ];
 }
 
-/// One detail at a time; each new one pushes the last one up.
-class _Roll extends StatefulWidget {
-  const _Roll(this.app, this.job);
+/// Who, how fast, how long and how far, at a glance.
+class _Compact extends StatelessWidget {
+  const _Compact(this.app, this.job);
   final App app;
   final Job job;
 
   @override
-  State<_Roll> createState() => _RollState();
-}
-
-class _RollState extends State<_Roll> with SingleTickerProviderStateMixin {
-  late final _push = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 550),
-    value: 1,
-  );
-  Timer? _timer;
-  int _line = 0;
-
-  @override
-  void initState() {
-    super.initState();
-    _timer = Timer.periodic(const Duration(milliseconds: 1900), (_) {
-      setState(() => _line++);
-      if (!calm(context)) _push.forward(from: 0);
-    });
-  }
-
-  @override
-  void dispose() {
-    _timer?.cancel();
-    _push.dispose();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
-    final all = details(widget.app, widget.job);
-    (String, String) at(int i) => all[i % all.length];
+    final bits = app.settings.bits;
+    final status = job.waiting
+        ? 'Waiting for an answer'
+        : job.paused
+        ? 'Paused'
+        : job.lost
+        ? 'Reconnecting'
+        : !job.meter.ready
+        ? 'Starting'
+        : '${rate(job.meter.now, bits: bits)} ${unit(bits: bits)} · '
+              '${clock(job.meter.left)} left';
     return Semantics(
       button: true,
       label: 'Show transfer details',
-      onTap: widget.app.toggleNotch,
+      onTap: app.toggleNotch,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTap: widget.app.toggleNotch,
+        onTap: app.toggleNotch,
         child: ExcludeSemantics(
-          child: SizedBox(
-            height: 74,
-            child: AnimatedBuilder(
-              animation: _push,
-              builder: (context, _) {
-                final t = soft.transform(_push.value);
-                Widget line(
-                  (String, String) row,
-                  double y,
-                  double scale,
-                  double opacity, {
-                  bool live = false,
-                }) => Positioned(
-                  left: 20,
-                  right: 20,
-                  top: y,
-                  child: Opacity(
-                    opacity: opacity.clamp(0, 1),
-                    child: Transform.scale(
-                      scale: scale,
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 10, 20, 12),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  children: [
+                    _face(app, job.peer),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          if (live) const _Pixel(),
-                          Flexible(
-                            child: Text(
-                              row.$1,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: type(15, const Color(0xFFC4C4CA)),
-                            ),
-                          ),
-                          const SizedBox(width: 7),
                           Text(
-                            row.$2,
+                            '${job.sending ? 'Sending to' : 'Receiving from'} '
+                            '${app.model.displayName(job.peer)}',
                             maxLines: 1,
-                            style: figures(type(15, Colors.white, 600)),
+                            overflow: TextOverflow.ellipsis,
+                            style: type(14, Colors.white, 600),
+                          ),
+                          Text(
+                            status,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: figures(type(12, _sub)),
                           ),
                         ],
                       ),
                     ),
-                  ),
-                );
-                return Stack(
-                  clipBehavior: Clip.hardEdge,
-                  children: [
-                    if (_line > 1 && t < 1)
-                      line(
-                        at(_line - 2),
-                        11 - 33 * t,
-                        .86 - .1 * t,
-                        .5 * (1 - t),
-                      ),
-                    if (_line > 0)
-                      line(at(_line - 1), 38 - 27 * t, 1 - .14 * t, 1 - .5 * t),
-                    line(at(_line), 66 - 28 * t, 1, t, live: true),
+                    const SizedBox(width: 12),
+                    Text(
+                      '${(job.fraction * 100).floor()}%',
+                      style: figures(type(22, Colors.white, 700)),
+                    ),
                   ],
-                );
-              },
+                ),
+                const SizedBox(height: 10),
+                Padding(
+                  padding: const EdgeInsets.only(left: 8),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(3),
+                    child: TweenAnimationBuilder<double>(
+                      tween: Tween(end: job.fraction.toDouble()),
+                      duration: motion(context, slow),
+                      curve: soft,
+                      builder: (context, value, _) => LinearProgressIndicator(
+                        value: value,
+                        minHeight: 5,
+                        color: blue,
+                        backgroundColor: const Color(0xFF2A2A2E),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
         ),
       ),
     );
   }
-}
-
-/// The small glowing blue square beside the newest line.
-class _Pixel extends StatelessWidget {
-  const _Pixel();
-
-  @override
-  Widget build(BuildContext context) => Container(
-    width: 12,
-    height: 12,
-    margin: const EdgeInsets.only(right: 12),
-    decoration: const BoxDecoration(
-      gradient: LinearGradient(
-        begin: Alignment.topLeft,
-        end: Alignment.bottomRight,
-        colors: [Color(0xFFDCEFFF), Color(0xFF8CC0FF)],
-        stops: [.5, .5],
-      ),
-      boxShadow: [BoxShadow(color: Color(0xFF5A9DFF), blurRadius: 16)],
-    ),
-  );
 }
 
 /// Every detail at once.

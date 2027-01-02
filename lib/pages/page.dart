@@ -25,12 +25,16 @@ class PageFrame extends StatelessWidget {
     required this.children,
     this.controller,
     this.home = false,
+    this.width = 1080,
   });
+
+  /// The widest the content gets. It stays in the middle.
+  final double width;
 
   final List<Widget> children;
   final ScrollController? controller;
 
-  /// On wide screens Home's notch sits between the logo and the buttons.
+  /// Whether this is Home.
   final bool home;
 
   @override
@@ -38,11 +42,11 @@ class PageFrame extends StatelessWidget {
     final size = MediaQuery.sizeOf(context);
     final padding = MediaQuery.paddingOf(context);
     final low = narrow(context);
-    final side = max(low ? 16.0 : 24.0, size.width / 2 - 540);
+    final side = max(low ? 16.0 : 24.0, size.width / 2 - width / 2);
     final notch = NotchRoom.of(context);
     // The notch already covers the system's top inset.
     var top = padding.top + (low ? 12 : 22);
-    if (notch > 0 && (low || !home)) top = max(top, notch + 14);
+    if (notch > 0) top = max(top, notch + 14);
     return TweenAnimationBuilder<double>(
       tween: Tween(end: top),
       duration: motion(context, slow),

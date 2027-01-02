@@ -320,10 +320,11 @@ class SettingsPage extends StatelessWidget {
     );
     final note = backgroundNote();
     return PageFrame(
+      width: 680,
       children: [
         const TopBar('Settings'),
         Align(
-          alignment: Alignment.centerLeft,
+          alignment: Alignment.center,
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 680),
             child: Column(

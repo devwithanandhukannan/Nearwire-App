@@ -161,8 +161,8 @@ void main() {
     app.model.tick(1);
     await settle(tester);
     expect(find.bySemanticsLabel('Show transfer details'), findsOneWidget);
-    // The bar shows the way back.
-    expect(find.text('50%'), findsOneWidget);
+    // The island says how far, and the bar shows the way back.
+    expect(find.text('50%'), findsNWidgets(2));
     await tester.tap(find.bySemanticsLabel('Show the current transfer'));
     await settle(tester);
     expect(find.text('Coming to you'), findsOneWidget);

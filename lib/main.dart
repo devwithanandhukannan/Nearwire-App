@@ -136,9 +136,8 @@ class Root extends StatelessWidget {
     value: chrome(Palette.of(context).dark),
     child: Scaffold(
       resizeToAvoidBottomInset: false,
-      body: DropTarget(
-        onDragDone: (drop) =>
-            app.addPaths([for (final f in drop.files) f.path]),
+      body: DropZone(
+        app,
         child: ListenableBuilder(
           listenable: app,
           builder: (context, _) => AnimatedSwitcher(
@@ -151,4 +150,57 @@ class Root extends StatelessWidget {
       ),
     ),
   );
+}
+
+/// Takes files dropped on the window, and shows that it will while they are
+/// held over it.
+class DropZone extends StatefulWidget {
+  const DropZone(this.app, {super.key, required this.child});
+  final App app;
+  final Widget child;
+
+  @override
+  State<DropZone> createState() => _DropZoneState();
+}
+
+class _DropZoneState extends State<DropZone> {
+  bool _over = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    return DropTarget(
+      onDragEntered: (_) => setState(() => _over = true),
+      onDragExited: (_) => setState(() => _over = false),
+      onDragDone: (drop) {
+        setState(() => _over = false);
+        widget.app.addPaths([for (final f in drop.files) f.path]);
+      },
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          widget.child,
+          IgnorePointer(
+            child: AnimatedOpacity(
+              opacity: _over ? 1 : 0,
+              duration: motion(context, quick),
+              child: ExcludeSemantics(
+                excluding: !_over,
+                child: Container(
+                  margin: const EdgeInsets.all(16),
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: p.background.withValues(alpha: .93),
+                    borderRadius: BorderRadius.circular(32),
+                    border: Border.all(color: blue, width: 3),
+                  ),
+                  child: Text('Drop to send', style: type(28, p.ink, 700)),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }

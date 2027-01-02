@@ -78,11 +78,11 @@ const speedTile = Color(0xFF161618);
 // Not final, so that screenshot tests can set the bundled font.
 String? fontFamily = Platform.isIOS || Platform.isMacOS ? null : 'Inter';
 
-const emojiFallback = [
-  'Apple Color Emoji',
-  'Segoe UI Emoji',
-  'Noto Color Emoji',
-];
+// Not on Apple devices: the system finds emoji by itself there, and naming the
+// emoji font makes it draw digits and spaces too, spaced far apart.
+final emojiFallback = Platform.isIOS || Platform.isMacOS
+    ? const <String>[]
+    : const ['Segoe UI Emoji', 'Noto Color Emoji'];
 
 TextStyle type(double size, Color color, [int weight = 400, double? spacing]) =>
     TextStyle(

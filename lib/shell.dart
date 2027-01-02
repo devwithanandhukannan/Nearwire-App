@@ -87,10 +87,8 @@ class _ShellState extends State<Shell> {
     final bottom = padding.bottom > 20 ? padding.bottom : 20.0;
     return ValueListenableBuilder(
       valueListenable: _notch,
-      builder: (context, notch, child) => AnnotatedRegion(
-        value: chrome(p.dark, underNotch: notch > 0),
-        child: child!,
-      ),
+      builder: (context, notch, child) =>
+          AnnotatedRegion(value: chrome(p.dark), child: child!),
       child: _scope(page, from, bottom, p),
     );
   }
